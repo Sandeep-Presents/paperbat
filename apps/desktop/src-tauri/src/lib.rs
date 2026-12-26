@@ -42,7 +42,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use tauri::{Emitter, Manager, WindowEvent};
 #[cfg(not(target_os = "android"))]
 use tauri::{
-    menu::{Menu, MenuItem, PredefinedMenuItem},
+    menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
 };
 
@@ -50,6 +50,66 @@ static TEMP_SEQ: AtomicU64 = AtomicU64::new(1);
 static FRONTEND_READY: AtomicBool = AtomicBool::new(false);
 #[cfg(not(target_os = "android"))]
 static TRAY_ACTIVE: AtomicBool = AtomicBool::new(false);
+/// Whether closing the main window hides it to the system tray (Windows)
+/// instead of quitting. Persisted in `settings.json`; defaults to the
+/// previous always-hide behaviour.
+#[cfg(not(target_os = "android"))]
+static CLOSE_TO_TRAY: AtomicBool = AtomicBool::new(true);
+
+#[cfg(not(target_os = "android"))]
+#[derive(Serialize, Deserialize)]
+struct DesktopSettings {
+    #[serde(default = "default_close_to_tray")]
+    close_to_tray: bool,
+}
+
+#[cfg(not(target_os = "android"))]
+fn default_close_to_tray() -> bool {
+    true
+}
+
+#[cfg(not(target_os = "android"))]
+impl Default for DesktopSettings {
+    fn default() -> Self {
+        Self {
+            close_to_tray: default_close_to_tray(),
+        }
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+fn parse_desktop_settings(contents: &str) -> DesktopSettings {
+    serde_json::from_str(contents).unwrap_or_default()
+}
+
+#[cfg(not(target_os = "android"))]
+fn settings_path(app: &tauri::AppHandle) -> Option<PathBuf> {
+    app.path()
+        .app_config_dir()
+        .ok()
+        .map(|dir| dir.join("settings.json"))
+}
+
+#[cfg(not(target_os = "android"))]
+fn load_desktop_settings(app: &tauri::AppHandle) -> DesktopSettings {
+    settings_path(app)
+        .and_then(|path| std::fs::read_to_string(path).ok())
+        .map(|contents| parse_desktop_settings(&contents))
+        .unwrap_or_default()
+}
+
+#[cfg(not(target_os = "android"))]
+fn save_desktop_settings(app: &tauri::AppHandle, settings: &DesktopSettings) {
+    let Some(path) = settings_path(app) else {
+        return;
+    };
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    if let Ok(contents) = serde_json::to_string_pretty(settings) {
+        let _ = std::fs::write(path, contents);
+    }
+}
 
 struct StartupFiles(Mutex<Vec<String>>);
 
@@ -1543,6 +1603,16 @@ pub fn run() {
                     None::<&str>,
                 )?;
                 let sep = PredefinedMenuItem::separator(app)?;
+                let settings = load_desktop_settings(app.handle());
+                CLOSE_TO_TRAY.store(settings.close_to_tray, Ordering::SeqCst);
+                let close_to_tray_item = CheckMenuItem::with_id(
+                    app,
+                    "close_to_tray",
+                    "Close to system tray",
+                    true,
+                    settings.close_to_tray,
+                    None::<&str>,
+                )?;
                 let quit_item =
                     MenuItem::with_id(app, "quit", "Quit Paperbat", true, None::<&str>)?;
                 let tray_menu = Menu::with_items(
@@ -1555,15 +1625,17 @@ pub fn run() {
                         &images_item,
                         &scan_item,
                         &sep,
+                        &close_to_tray_item,
                         &quit_item,
                     ],
                 )?;
+                let close_to_tray_toggle = close_to_tray_item.clone();
 
                 let mut tray_builder = TrayIconBuilder::new()
                     .tooltip("Paperbat - Free Offline PDF Studio (Click to open)")
                     .menu(&tray_menu)
                     .show_menu_on_left_click(false)
-                    .on_menu_event(|app, event| match event.id().as_ref() {
+                    .on_menu_event(move |app, event| match event.id().as_ref() {
                         "show" => show_main_window(app),
                         "open_pdf" => {
                             show_main_window(app);
@@ -1580,6 +1652,17 @@ pub fn run() {
                         "scan_to_pdf" => {
                             show_main_window(app);
                             let _ = app.emit("tray-action", "scan_to_pdf");
+                        }
+                        "close_to_tray" => {
+                            let enabled = !CLOSE_TO_TRAY.load(Ordering::SeqCst);
+                            CLOSE_TO_TRAY.store(enabled, Ordering::SeqCst);
+                            let _ = close_to_tray_toggle.set_checked(enabled);
+                            save_desktop_settings(
+                                app,
+                                &DesktopSettings {
+                                    close_to_tray: enabled,
+                                },
+                            );
                         }
                         "quit" => {
                             cleanup_session_temp();
@@ -1618,7 +1701,10 @@ pub fn run() {
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
                 #[cfg(not(target_os = "android"))]
-                if cfg!(target_os = "windows") && TRAY_ACTIVE.load(Ordering::SeqCst) {
+                if cfg!(target_os = "windows")
+                    && TRAY_ACTIVE.load(Ordering::SeqCst)
+                    && CLOSE_TO_TRAY.load(Ordering::SeqCst)
+                {
                     api.prevent_close();
                     let _ = window.hide();
                     return;
@@ -1753,4 +1839,21 @@ pub fn run() {
                 let _ = app;
             }
         });
+}
+
+#[cfg(all(test, not(target_os = "android")))]
+mod tests {
+    use super::parse_desktop_settings;
+
+    #[test]
+    fn close_to_tray_defaults_on() {
+        assert!(parse_desktop_settings("{}").close_to_tray);
+        assert!(parse_desktop_settings("not json").close_to_tray);
+    }
+
+    #[test]
+    fn close_to_tray_can_be_turned_off() {
+        assert!(!parse_desktop_settings(r#"{"close_to_tray": false}"#).close_to_tray);
+        assert!(parse_desktop_settings(r#"{"close_to_tray": true}"#).close_to_tray);
+    }
 }
