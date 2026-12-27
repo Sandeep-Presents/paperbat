@@ -128,7 +128,7 @@ pub fn stamp_signature_png_pages(
         ));
     }
 
-    let mut doc = Document::load(input)?;
+    let mut doc = crate::load::document(input)?;
     let pages = doc.get_pages();
     let total = pages.len() as u32;
 
@@ -895,7 +895,7 @@ pub fn inspect_signatures(path: &Path) -> Result<Vec<SignatureInfo>> {
 }
 
 pub(crate) fn inspect_signatures_bytes(raw_pdf: &[u8]) -> Result<Vec<SignatureInfo>> {
-    let doc = Document::load_mem(raw_pdf)?;
+    let doc = crate::load::parse_original(raw_pdf)?;
     let pages = doc.get_pages();
 
     let mut page_id_to_num = BTreeMap::new();

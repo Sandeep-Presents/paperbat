@@ -117,7 +117,7 @@ fn escape_html(input: &str) -> String {
 /// Export a PDF to clean Markdown with `# Document Title`, `## Page N` headers, and paragraph spacing.
 /// Returns the number of pages exported.
 pub fn export_to_markdown(input: &Path, output: &Path) -> Result<usize> {
-    let doc = Document::load(input)?;
+    let doc = crate::load::document(input)?;
     let page_map = doc.get_pages();
     let total = page_map.len() as u32;
     let title = document_title_from_doc(&doc, input);
@@ -147,17 +147,35 @@ pub fn export_to_markdown(input: &Path, output: &Path) -> Result<usize> {
 /// Export a PDF to a standalone responsive HTML5 document with escaped text and page sections.
 /// Returns the number of pages exported.
 pub fn export_to_html(input: &Path, output: &Path) -> Result<usize> {
-    let doc = Document::load(input)?;
+    let doc = crate::load::document(input)?;
     let page_map = doc.get_pages();
     let total = page_map.len() as u32;
     let title = document_title_from_doc(&doc, input);
     let escaped_title = escape_html(&title);
+    let all_pages: Vec<Vec<String>> = (1..=total)
+        .map(|p| page_paragraphs(&doc, &page_map, p))
+        .collect();
+    let mut rtl_paras = 0usize;
+    let mut total_paras = 0usize;
+    for paras in &all_pages {
+        for p in paras {
+            total_paras += 1;
+            if is_rtl_dominant(p) {
+                rtl_paras += 1;
+            }
+        }
+    }
+    let html_dir = if total_paras > 0 && rtl_paras * 2 >= total_paras {
+        r#" dir="rtl""#
+    } else {
+        ""
+    };
 
     let mut html = String::with_capacity(2048);
     let _ = write!(
         html,
         r#"<!DOCTYPE html>
-<html lang="en">
+<html lang="en"{html_dir}>
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -165,7 +183,7 @@ pub fn export_to_html(input: &Path, output: &Path) -> Result<usize> {
 <style>
   :root {{ color-scheme: light dark; }}
   body {{
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    font-family: "Vazirmatn", "Segoe UI", Tahoma, -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial, sans-serif;
     line-height: 1.65;
     margin: 0;
     padding: 2rem 1rem;
@@ -196,21 +214,21 @@ pub fn export_to_html(input: &Path, output: &Path) -> Result<usize> {
     color: #5f6978;
     border-bottom: 1px solid #eceef2;
   }}
-  .page p {{ margin: 0 0 0.85rem 0; white-space: pre-wrap; }}
+  .page p {{ margin: 0 0 0.85rem 0; white-space: pre-wrap; unicode-bidi: plaintext; }}
   .page p:last-child {{ margin-bottom: 0; }}
   .empty {{ color: #8892a0; font-style: italic; }}
 </style>
 </head>
 <body>
 <main>
-<header><h1>{escaped_title}</h1></header>
+<header><h1 dir="auto">{escaped_title}</h1></header>
 "#
     );
 
-    for page_num in 1..=total {
+    for (idx, paragraphs) in all_pages.into_iter().enumerate() {
+        let page_num = idx + 1;
         let _ = writeln!(html, r#"<section class="page" data-page="{page_num}">"#);
         let _ = writeln!(html, "  <h2>Page {page_num}</h2>");
-        let paragraphs = page_paragraphs(&doc, &page_map, page_num);
         if paragraphs.is_empty() {
             let _ = writeln!(
                 html,
@@ -221,7 +239,7 @@ pub fn export_to_html(input: &Path, output: &Path) -> Result<usize> {
                 if is_rtl_dominant(&para) {
                     let _ = writeln!(html, "  <p dir=\"rtl\">{}</p>", escape_html(&para));
                 } else {
-                    let _ = writeln!(html, "  <p>{}</p>", escape_html(&para));
+                    let _ = writeln!(html, "  <p dir=\"auto\">{}</p>", escape_html(&para));
                 }
             }
         }
@@ -251,11 +269,45 @@ const DOCUMENT_RELS_XML: &str = r#"<?xml version="1.0" encoding="UTF-8" standalo
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"/>
 "#;
 
+/// Split a bidirectional paragraph into contiguous `(is_rtl_run, text)` slices
+/// so Word and LibreOffice render embedded Latin words and numbers left-to-right
+/// inside right-to-left paragraphs.
+fn split_docx_bidi_runs(text: &str) -> Vec<(bool, String)> {
+    let is_ltr_byte = |c: char| c.is_ascii_alphanumeric();
+    let is_rtl_char = |c: char| {
+        matches!(
+            unicode_bidi::bidi_class(c),
+            unicode_bidi::BidiClass::R | unicode_bidi::BidiClass::AL
+        )
+    };
+    let mut runs: Vec<(bool, String)> = Vec::new();
+    let mut cur_rtl = true;
+    let mut buf = String::new();
+    for ch in text.chars() {
+        let next_rtl = if is_ltr_byte(ch) {
+            false
+        } else if is_rtl_char(ch) {
+            true
+        } else {
+            cur_rtl
+        };
+        if !buf.is_empty() && next_rtl != cur_rtl {
+            runs.push((cur_rtl, std::mem::take(&mut buf)));
+        }
+        cur_rtl = next_rtl;
+        buf.push(ch);
+    }
+    if !buf.is_empty() {
+        runs.push((cur_rtl, buf));
+    }
+    runs
+}
+
 /// Export a PDF to a valid Office Open XML `.docx` archive with properly escaped paragraphs
 /// and page breaks - 100% pure Rust with zero external dependencies.
 /// Returns the number of pages exported.
 pub fn export_to_docx(input: &Path, output: &Path) -> Result<usize> {
-    let doc = Document::load(input)?;
+    let doc = crate::load::document(input)?;
     let page_map = doc.get_pages();
     let total = page_map.len() as u32;
     let title = document_title_from_doc(&doc, input);
@@ -270,10 +322,17 @@ pub fn export_to_docx(input: &Path, output: &Path) -> Result<usize> {
 
     // Document title paragraph
     let escaped_title = escape_xml_and_strip_ctrl(&title);
-    let _ = writeln!(
-        body,
-        r#"    <w:p><w:pPr><w:spacing w:after="240"/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val="32"/></w:rPr><w:t xml:space="preserve">{escaped_title}</w:t></w:r></w:p>"#
-    );
+    if is_rtl_dominant(&title) {
+        let _ = writeln!(
+            body,
+            r#"    <w:p><w:pPr><w:bidi/><w:jc w:val="right"/><w:spacing w:after="240"/></w:pPr><w:r><w:rPr><w:b/><w:bCs/><w:rtl/><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Tahoma"/><w:sz w:val="32"/><w:szCs w:val="32"/></w:rPr><w:t xml:space="preserve">{escaped_title}</w:t></w:r></w:p>"#
+        );
+    } else {
+        let _ = writeln!(
+            body,
+            r#"    <w:p><w:pPr><w:spacing w:after="240"/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val="32"/></w:rPr><w:t xml:space="preserve">{escaped_title}</w:t></w:r></w:p>"#
+        );
+    }
 
     for page_num in 1..=total {
         if page_num > 1 {
@@ -292,13 +351,27 @@ pub fn export_to_docx(input: &Path, output: &Path) -> Result<usize> {
             );
         } else {
             for para in paragraphs {
-                let escaped = escape_xml_and_strip_ctrl(&para);
                 if is_rtl_dominant(&para) {
-                    let _ = writeln!(
-                        body,
-                        r#"    <w:p><w:pPr><w:bidi/><w:jc w:val="right"/><w:spacing w:after="120"/></w:pPr><w:r><w:rPr><w:rtl/><w:rFonts w:cs="Calibri"/><w:sz w:val="22"/><w:szCs w:val="22"/></w:rPr><w:t xml:space="preserve">{escaped}</w:t></w:r></w:p>"#
+                    body.push_str(
+                        r#"    <w:p><w:pPr><w:bidi/><w:jc w:val="right"/><w:spacing w:after="120"/></w:pPr>"#,
                     );
+                    for (rtl_run, seg) in split_docx_bidi_runs(&para) {
+                        let escaped = escape_xml_and_strip_ctrl(&seg);
+                        if rtl_run {
+                            let _ = write!(
+                                body,
+                                r#"<w:r><w:rPr><w:rtl/><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Tahoma"/><w:sz w:val="22"/><w:szCs w:val="22"/></w:rPr><w:t xml:space="preserve">{escaped}</w:t></w:r>"#
+                            );
+                        } else {
+                            let _ = write!(
+                                body,
+                                r#"<w:r><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Tahoma"/><w:sz w:val="22"/><w:szCs w:val="22"/></w:rPr><w:t xml:space="preserve">{escaped}</w:t></w:r>"#
+                            );
+                        }
+                    }
+                    body.push_str("</w:p>\n");
                 } else {
+                    let escaped = escape_xml_and_strip_ctrl(&para);
                     let _ = writeln!(
                         body,
                         r#"    <w:p><w:pPr><w:spacing w:after="120"/></w:pPr><w:r><w:rPr><w:sz w:val="22"/></w:rPr><w:t xml:space="preserve">{escaped}</w:t></w:r></w:p>"#

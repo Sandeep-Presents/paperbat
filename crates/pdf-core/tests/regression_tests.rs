@@ -75,6 +75,49 @@ fn is_reddish(img: &image::RgbaImage, x: f32, y: f32) -> bool {
 }
 
 #[test]
+fn double_cr_xref_opens_renders_and_edits_without_rewriting_input() {
+    let d = dir("double_cr_xref");
+    let input = d.join("سند.pdf");
+    let output = d.join("rotated.pdf");
+    inherited_pdf(&input, "XREF", dictionary! {});
+    let expected = render(&input, 1);
+    let mut doc = Document::load(&input).unwrap();
+    doc.reference_table.cross_reference_type = lopdf::xref::XrefType::CrossReferenceTable;
+    let mut bytes = Vec::new();
+    doc.save_to(&mut bytes).unwrap();
+    // lopdf writes 20-byte rows ending in space + LF. Simulate a producer
+    // that writes CR + CR instead, for both free and in-use entries.
+    let start = bytes.windows(5).rposition(|w| w == b"\nxref").unwrap();
+    let mut count = 0;
+    for row in bytes[start..].split_inclusive_mut(|b| *b == b'\n') {
+        if row.len() == 20 && matches!(&row[17..], b"n \n" | b"f \n") {
+            row[18..].copy_from_slice(b"\r\r");
+            count += 1;
+        }
+    }
+    assert!(count > 1);
+    std::fs::write(&input, &bytes).unwrap();
+
+    assert!(!pdf_core::requires_password(&input).unwrap());
+    assert_eq!(pdf_core::inspect_pdf(&input).unwrap().page_count, 1);
+    assert_eq!(
+        pdf_core::inspect_pdf_unlocked(&input).unwrap().page_count,
+        1
+    );
+    assert!(extract_text(&input, None).unwrap().contains("XREF"));
+    assert_eq!(render(&input, 1), expected);
+    let cache = pdf_core::PdfRenderCache::new();
+    assert_eq!(cache.render_page_png(&input, 1, 1.0).unwrap().width, 300);
+    assert!(pdf_core::inspect_signatures(&input).unwrap().is_empty());
+    rotate_pages(&input, None, 90, &output).unwrap();
+    assert_eq!(
+        pdf_core::inspect_pdf(&output).unwrap().pages[0].rotation,
+        90
+    );
+    assert_eq!(std::fs::read(input).unwrap(), bytes);
+}
+
+#[test]
 fn merging_keeps_fonts_size_and_rotation() {
     let d = dir("merge");
     let (a, b, out) = (d.join("a.pdf"), d.join("b.pdf"), d.join("out.pdf"));

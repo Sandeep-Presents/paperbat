@@ -3,13 +3,14 @@
     python docs/capture_screenshots.py
 
 Uses the compiled `apps/desktop/dist/` frontend and real pure-Rust `hayro` PDF renders
-produced by `release/paperbat-cli.exe` (zero mocked UI — 100% real Paperbat React + CSS).
+produced by `paperbat-cli` (no mocked UI, real Paperbat Leptos WASM + CSS).
 
 Outputs (in docs/images/):
   - paperbat-home.png
   - paperbat-studio.png
   - paperbat-organize.png
   - paperbat-alltools-light.png
+  - paperbat-settings.png
 
 Requires: playwright (`pip install playwright`) + Chrome or Edge installed.
 """
@@ -19,19 +20,20 @@ import functools
 import http.server
 import json
 import os
+import re
 import shutil
 import socketserver
 import subprocess
 import sys
 import tempfile
 import threading
-import time
 from playwright.sync_api import sync_playwright
 
 ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 DIST_DIR = os.path.join(ROOT, "apps", "desktop", "dist")
 OUT_DIR = os.path.join(ROOT, "docs", "images")
 CLI_CANDIDATES = [
+    os.path.join(ROOT, "release", "v1.1.6", "paperbat-cli.exe"),
     os.path.join(ROOT, "release", "paperbat-cli.exe"),
     os.path.join(ROOT, "target", "release", "paperbat.exe"),
     os.path.join(ROOT, "target", "release", "paperbat"),
@@ -42,7 +44,9 @@ def find_cli():
     for p in CLI_CANDIDATES:
         if os.path.exists(p):
             return p
-    raise FileNotFoundError("Could not find paperbat CLI binary. Build with cargo build --release -p paperbat-cli.")
+    raise FileNotFoundError(
+        "Could not find paperbat CLI binary. Build with cargo build --release -p paperbat-cli."
+    )
 
 
 def find_browser():
@@ -57,8 +61,6 @@ def find_browser():
 
 
 def start_static_server(directory):
-    handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=directory)
-
     class QuietHandler(http.server.SimpleHTTPRequestHandler):
         def __init__(self, *args, **kwargs):
             super().__init__(*args, directory=directory, **kwargs)
@@ -78,25 +80,33 @@ def generate_real_pdf_payload(cli_bin, tmp_dir):
     pages_dir = os.path.join(tmp_dir, "rendered")
     os.makedirs(pages_dir, exist_ok=True)
 
-    subprocess.run([cli_bin, "sample", "-o", sample_pdf, "--pages", "6"], check=True, capture_output=True)
+    subprocess.run(
+        [cli_bin, "sample", "-o", sample_pdf, "--pages", "6"],
+        check=True,
+        capture_output=True,
+    )
     subprocess.run(
         [cli_bin, "to-images", sample_pdf, "-o", pages_dir, "--format", "png", "--dpi", "150"],
         check=True,
         capture_output=True,
     )
 
-    meta = json.loads(subprocess.check_output([cli_bin, "inspect", sample_pdf, "--json"], text=True))
-    preflight = json.loads(subprocess.check_output([cli_bin, "preflight", sample_pdf, "--json"], text=True))
-    summary = json.loads(subprocess.check_output([cli_bin, "summary", sample_pdf, "--json"], text=True))
+    meta = json.loads(
+        subprocess.check_output([cli_bin, "inspect", sample_pdf, "--json"], text=True)
+    )
+    preflight = json.loads(
+        subprocess.check_output([cli_bin, "preflight", sample_pdf, "--json"], text=True)
+    )
+    summary = json.loads(
+        subprocess.check_output([cli_bin, "summary", sample_pdf, "--json"], text=True)
+    )
 
-    # Override display filename cleanly for showcase
     meta["file_name"] = "Q4_Architecture_Review.pdf"
     meta["file_path"] = "/Documents/Q4_Architecture_Review.pdf"
 
     pages_b64 = {}
     from PIL import Image
 
-    import re
     for fname in sorted(os.listdir(pages_dir)):
         if fname.endswith(".png"):
             fpath = os.path.join(pages_dir, fname)
@@ -168,6 +178,7 @@ def build_tauri_shim(payload):
     }}
   }} catch (_) {{}}
 
+  let settings = {{ close_to_tray: true, show_tray_icon: true }};
   let cbSeq = 1;
   const callbacks = new Map();
   window.__TAURI_INTERNALS__ = {{
@@ -185,14 +196,58 @@ def build_tauri_shim(payload):
     }},
     convertFileSrc(p) {{ return p; }},
     async invoke(cmd, args = {{}}) {{
+      const get = (o, k) => (o instanceof Map ? o.get(k) : o?.[k]);
       if (cmd === "cmd_get_startup_files") return [];
+      if (cmd === "cmd_get_desktop_settings") return settings;
+      if (cmd === "cmd_save_desktop_settings") {{
+        settings = get(args, "settings") || args || settings;
+        return settings;
+      }}
+      if (cmd === "cmd_set_unsaved_state") return null;
+      if (cmd === "cmd_app_version") return "1.1.6";
       if (cmd === "cmd_inspect_pdf") return DATA.meta;
       if (cmd === "cmd_render_page") {{
-        const p = String(args.page || 1);
+        const p = String(get(args, "page") || 1);
+        if (!DATA.pages[p]) console.warn("MISSING PAGE", p, Object.keys(DATA.pages));
         return DATA.pages[p] || DATA.pages["1"];
       }}
       if (cmd === "cmd_preflight_audit") return DATA.preflight;
       if (cmd === "cmd_summarize_pdf") return DATA.summary;
+      if (cmd === "cmd_ocr_status") return {{
+        available: true,
+        engines: ["ocrs", "tesseract", "windows"],
+        default_engine: "ocrs",
+        languages: ["eng", "ara", "fas", "fra", "deu", "ind"]
+      }};
+      if (cmd === "cmd_list_annotations") return [
+        {{
+          id: "ann-1",
+          page: 1,
+          kind: "note",
+          author: "Alex",
+          content: "Verify final appendix table numbers before signing.",
+          x: 0.72,
+          y: 0.22,
+          width: 0.04,
+          height: 0.04,
+          resolved: false
+        }},
+        {{
+          id: "ann-2",
+          page: 2,
+          kind: "highlight",
+          author: "Sam",
+          content: "Check regional licensing clause.",
+          x: 0.14,
+          y: 0.44,
+          width: 0.48,
+          height: 0.03,
+          resolved: true
+        }}
+      ];
+      if (cmd === "cmd_inspect_signatures") return [];
+      if (cmd === "cmd_list_system_fonts") return ["Inter", "Arial", "Times New Roman", "Georgia"];
+      if (cmd === "cmd_list_printers") return ["Microsoft Print to PDF"];
       if (cmd === "cmd_list_bookmarks") return [
         {{ title: "1. Executive Summary", page_number: 1, depth: 0 }},
         {{ title: "2. Pure-Rust Engine Benchmarks", page_number: 2, depth: 0 }},
@@ -244,19 +299,35 @@ def main():
             context.add_init_script(shim)
             page = context.new_page()
             page.on("pageerror", lambda err: print("PAGEERROR:", err, file=sys.stderr))
+            page.on("console", lambda msg: print("CONSOLE:", msg.text, file=sys.stderr) if msg.type in ("warning", "error") else None)
             page.goto(url, wait_until="networkidle")
-            page.wait_for_timeout(700)
+            page.wait_for_timeout(900)
 
             # 1. Home Dashboard (Dark Studio)
             home_out = os.path.join(OUT_DIR, "paperbat-home.png")
             page.screenshot(path=home_out)
             print("Saved", home_out, file=sys.stderr)
 
-            # 2. Open Q4_Architecture_Review.pdf -> Document Studio (with Print Preflight open)
+            # 2. Settings Modal (4-tab Settings on top of Home)
+            settings_btn = page.locator("button[aria-label='Settings'], button[title*='Settings']").first
+            if settings_btn.count() > 0:
+                settings_btn.click()
+                page.wait_for_timeout(500)
+                settings_out = os.path.join(OUT_DIR, "paperbat-settings.png")
+                page.screenshot(path=settings_out)
+                print("Saved", settings_out, file=sys.stderr)
+                page.keyboard.press("Escape")
+                page.wait_for_timeout(300)
+                # Fallback close if Escape didn't dismiss
+                close_btn = page.locator(".settings-modal button[aria-label='Close'], .settings-modal .modal-close, .settings-modal button:has-text('Done')").first
+                if close_btn.count() > 0 and page.locator(".settings-modal").count() > 0:
+                    close_btn.click()
+                    page.wait_for_timeout(250)
+
+            # 3. Open Q4_Architecture_Review.pdf -> Document Studio (with Print Preflight open)
             page.get_by_text("Q4_Architecture_Review.pdf").first.click()
             page.wait_for_selector(".studio-body img", timeout=8000)
-            page.wait_for_timeout(800)
-            # Click the Preflight Audit icon on the right rail (or fall back to Quick Summary)
+            page.wait_for_timeout(900)
             pf_btn = page.locator("button[title*='Preflight'], button[aria-label*='Preflight']").first
             if pf_btn.count() > 0:
                 pf_btn.click()
@@ -265,32 +336,29 @@ def main():
             page.screenshot(path=studio_out)
             print("Saved", studio_out, file=sys.stderr)
 
-            # 3. Organize Pages Grid
+            # 4. Organize Pages Grid
             org_btn = page.get_by_text("Organize Pages Grid", exact=False).first
-            org_btn.click()
-            page.wait_for_timeout(900)
-            cards = page.locator(".org-grid-card, .org-card, .organize-card")
-            if cards.count() >= 2:
-                cards.nth(0).click()
-                cards.nth(2).click()
+            if org_btn.count() > 0:
+                org_btn.click()
+                page.wait_for_timeout(900)
+                cards = page.locator(".org-grid-card, .org-card, .organize-card")
+                if cards.count() >= 3:
+                    cards.nth(0).click()
+                    cards.nth(2).click()
+                    page.wait_for_timeout(300)
+                org_out = os.path.join(OUT_DIR, "paperbat-organize.png")
+                page.screenshot(path=org_out)
+                print("Saved", org_out, file=sys.stderr)
+                page.keyboard.press("Escape")
                 page.wait_for_timeout(300)
-            org_out = os.path.join(OUT_DIR, "paperbat-organize.png")
-            page.screenshot(path=org_out)
-            print("Saved", org_out, file=sys.stderr)
 
-            # Close Organize Grid overlay (Escape)
-            page.keyboard.press("Escape")
+            # 5. Light Paper Theme + All Tools Directory (keep explicit light theme)
+            page.evaluate("document.documentElement.dataset.theme = 'light'")
             page.wait_for_timeout(300)
-
-            # 4. Light Paper Theme + 34-Tool All Tools Directory
-            theme_btn = page.locator("button[title*='Light'], button[title*='light'], button[title*='theme']").first
-            if theme_btn.count() > 0:
-                theme_btn.click()
-            else:
-                page.evaluate("document.documentElement.dataset.theme = 'light'")
-            page.wait_for_timeout(250)
-            page.locator("button:has-text('All tools')").first.click()
-            page.wait_for_timeout(600)
+            all_btn = page.locator("button:has-text('All tools')").first
+            if all_btn.count() > 0:
+                all_btn.click()
+                page.wait_for_timeout(600)
             light_out = os.path.join(OUT_DIR, "paperbat-alltools-light.png")
             page.screenshot(path=light_out)
             print("Saved", light_out, file=sys.stderr)

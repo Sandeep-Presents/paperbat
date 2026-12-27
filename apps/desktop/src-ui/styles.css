@@ -3047,6 +3047,7 @@ kbd,
   transform-origin: 0% 0%;
   line-height: 1.08;
   font-variant-ligatures: none;
+  unicode-bidi: isolate;
 }
 
 .pdf-text-span::selection,
@@ -3826,11 +3827,12 @@ kbd,
   border: 1px solid var(--border-subtle);
   border-radius: 7px;
   padding: 9px;
-  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-family: ui-monospace, SFMono-Regular, Consolas, "Tahoma", "Segoe UI", monospace;
   font-size: 11.5px;
   color: var(--text-secondary);
   white-space: pre-wrap;
   line-height: 1.5;
+  unicode-bidi: plaintext;
 }
 
 /* ================= ACCENTS, DROPDOWNS & IN-PLACE EDIT BBOXES ================= */

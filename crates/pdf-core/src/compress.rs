@@ -4,7 +4,7 @@ use image::{
     codecs::jpeg::{JpegDecoder, JpegEncoder},
     imageops::FilterType,
 };
-use lopdf::{Document, Object, ObjectId};
+use lopdf::{Object, ObjectId};
 use serde::{Deserialize, Serialize};
 use std::io::Cursor;
 use std::path::Path;
@@ -190,7 +190,7 @@ pub fn compress_pdf(
     output: &Path,
 ) -> Result<CompressionReport> {
     let original_bytes = std::fs::metadata(input)?.len();
-    let mut doc = Document::load(input)?;
+    let mut doc = crate::load::document(input)?;
 
     let mut images_recompressed = 0u32;
     let object_ids: Vec<ObjectId> = doc.objects.keys().copied().collect();

@@ -1,6 +1,6 @@
 use crate::{PdfError, Result};
 use lopdf::{
-    Document, EncryptionState, EncryptionVersion, Permissions,
+    EncryptionState, EncryptionVersion, Permissions,
     encryption::crypt_filters::{Aes256CryptFilter, CryptFilter},
 };
 use std::collections::BTreeMap;
@@ -18,7 +18,7 @@ pub fn protect_pdf(
         return Err(PdfError::InvalidInput("Password cannot be empty".into()));
     }
 
-    let mut doc = Document::load(input)?;
+    let mut doc = crate::load::document(input)?;
     if doc.is_encrypted() {
         return Err(PdfError::InvalidInput(
             "Document is already password-protected; unlock it first".into(),

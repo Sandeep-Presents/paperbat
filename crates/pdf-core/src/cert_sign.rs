@@ -1158,7 +1158,7 @@ pub fn sign_pdf_with_certificate(
     }
 
     let mut original = std::fs::read(input)?;
-    let mut prev = Document::load_mem(&original)?;
+    let mut prev = crate::load::parse_original(&original)?;
     if prev.is_encrypted() || prev.encryption_state.is_some() {
         return Err(invalid(
             "Remove the password protection before signing this PDF.",

@@ -372,67 +372,137 @@ pub fn docx_to_pdf(input: &Path, output: &Path) -> Result<u32> {
         },
     });
 
-    let mut page_ops: Vec<Vec<Operation>> = Vec::new();
-    let mut current_ops: Vec<Operation> = Vec::new();
+    let mut page_lines: Vec<Vec<(bool, f32, String)>> = Vec::new();
+    let mut current_lines: Vec<(bool, f32, String)> = Vec::new();
     let margin_x = 56.0_f32;
     let top_y = 786.0_f32;
     let bottom_y = 56.0_f32;
     let mut y = top_y;
 
     if paragraphs.is_empty() {
-        current_ops.push(Operation::new("BT", vec![]));
-        current_ops.push(Operation::new(
-            "rg",
-            vec![0.35.into(), 0.35.into(), 0.4.into()],
-        ));
-        current_ops.push(Operation::new("Tf", vec!["F1".into(), 11.into()]));
-        current_ops.push(Operation::new("Td", vec![margin_x.into(), top_y.into()]));
-        current_ops.push(Operation::new("Tj", vec![winansi("(Empty Word document)")]));
-        current_ops.push(Operation::new("ET", vec![]));
+        current_lines.push((false, 11.0, "(Empty Word document)".to_string()));
     } else {
         for (is_bold, font_size, text) in paragraphs {
             let max_chars = ((483.0 / (font_size * 0.54)) as usize).clamp(36, 98);
             let lines = wrap_paragraph_lines(&text, max_chars);
             let leading = font_size * 1.42;
-            let font_key = if is_bold { "F2" } else { "F1" };
 
             for line in lines {
                 if y - leading < bottom_y {
-                    page_ops.push(std::mem::take(&mut current_ops));
+                    page_lines.push(std::mem::take(&mut current_lines));
                     y = top_y;
                 }
-                current_ops.push(Operation::new("BT", vec![]));
-                current_ops.push(Operation::new(
-                    "rg",
-                    vec![0.1.into(), 0.1.into(), 0.12.into()],
-                ));
-                current_ops.push(Operation::new(
-                    "Tf",
-                    vec![font_key.into(), font_size.into()],
-                ));
-                current_ops.push(Operation::new("Td", vec![margin_x.into(), y.into()]));
-                current_ops.push(Operation::new("Tj", vec![winansi(line)]));
-                current_ops.push(Operation::new("ET", vec![]));
+                current_lines.push((is_bold, font_size, line));
                 y -= leading;
             }
             y -= font_size * 0.55;
         }
     }
 
-    if !current_ops.is_empty() || page_ops.is_empty() {
-        page_ops.push(current_ops);
+    if !current_lines.is_empty() || page_lines.is_empty() {
+        page_lines.push(current_lines);
     }
 
-    let page_count = page_ops.len() as u32;
-    let mut kids = Vec::with_capacity(page_ops.len());
-    for ops in page_ops {
+    let page_count = page_lines.len() as u32;
+    let mut kids = Vec::with_capacity(page_lines.len());
+    for lines in page_lines {
+        let mut page_font_dict = dictionary! {
+            "F1" => font_regular,
+            "F2" => font_bold,
+        };
+        let mut ops: Vec<Operation> = Vec::new();
+        let mut cur_y = top_y;
+        let mut prev_size = 0.0_f32;
+        for (is_bold, font_size, text) in lines {
+            if prev_size > 0.0 && (font_size - prev_size).abs() > 0.1 {
+                cur_y -= prev_size * 0.55;
+            }
+            prev_size = font_size;
+            let leading = font_size * 1.42;
+            let needs_uni = crate::edit_in_place::encode_winansi_lines_strict(&text).is_none()
+                || crate::rtl::has_rtl_chars(&text);
+            if needs_uni {
+                let fk = format!("PBDocxUni{}", page_font_dict.len());
+                let (type0_id, fb) = crate::fonts::build_unicode_fallback_font_obj(
+                    &mut doc,
+                    &[text.as_str()],
+                    None,
+                    is_bold,
+                    false,
+                    fk.clone(),
+                )?;
+                page_font_dict.set(fk.as_bytes(), Object::Reference(type0_id));
+                let drawn_w =
+                    fb.line_widths_1000.first().copied().unwrap_or(0.0) / 1000.0 * font_size;
+                let start_x = if crate::rtl::is_rtl_dominant(&text) {
+                    (595.0 - margin_x - drawn_w).max(18.0)
+                } else {
+                    margin_x
+                };
+                ops.push(Operation::new("BT", vec![]));
+                ops.push(Operation::new(
+                    "rg",
+                    vec![0.1.into(), 0.1.into(), 0.12.into()],
+                ));
+                ops.push(Operation::new(
+                    "Tf",
+                    vec![Object::Name(fk.into_bytes()), font_size.into()],
+                ));
+                if let Some(glyphs) = fb.lines.first() {
+                    for sg in glyphs {
+                        let gx = start_x + sg.x_offset_1000 / 1000.0 * font_size;
+                        ops.push(Operation::new(
+                            "Tm",
+                            vec![
+                                1.0.into(),
+                                0.0.into(),
+                                0.0.into(),
+                                1.0.into(),
+                                gx.into(),
+                                cur_y.into(),
+                            ],
+                        ));
+                        ops.push(Operation::new(
+                            "Tj",
+                            vec![Object::String(
+                                sg.cid.to_be_bytes().to_vec(),
+                                lopdf::StringFormat::Hexadecimal,
+                            )],
+                        ));
+                    }
+                }
+                ops.push(Operation::new("ET", vec![]));
+            } else {
+                let font_key = if is_bold { "F2" } else { "F1" };
+                ops.push(Operation::new("BT", vec![]));
+                ops.push(Operation::new(
+                    "rg",
+                    vec![0.1.into(), 0.1.into(), 0.12.into()],
+                ));
+                ops.push(Operation::new(
+                    "Tf",
+                    vec![font_key.into(), font_size.into()],
+                ));
+                ops.push(Operation::new("Td", vec![margin_x.into(), cur_y.into()]));
+                ops.push(Operation::new("Tj", vec![winansi(text)]));
+                ops.push(Operation::new("ET", vec![]));
+            }
+            cur_y -= leading;
+        }
         let content = Content { operations: ops };
         let content_id = doc.add_object(Stream::new(dictionary! {}, content.encode()?));
+        let page_res_id = if page_font_dict.len() == 2 {
+            resources_id
+        } else {
+            doc.add_object(dictionary! {
+                "Font" => page_font_dict,
+            })
+        };
         let page_id = doc.add_object(dictionary! {
             "Type" => "Page",
             "Parent" => pages_id,
             "MediaBox" => vec![0.into(), 0.into(), 595.into(), 842.into()],
-            "Resources" => resources_id,
+            "Resources" => page_res_id,
             "Contents" => content_id,
         });
         kids.push(Object::Reference(page_id));
@@ -451,8 +521,18 @@ pub fn docx_to_pdf(input: &Path, output: &Path) -> Result<u32> {
         .file_stem()
         .map(|s| s.to_string_lossy().to_string())
         .unwrap_or_else(|| "Word Document".to_string());
+    let title_obj = if title.is_ascii() {
+        lopdf::text_string(&title)
+    } else {
+        let mut bytes = Vec::with_capacity(2 + title.len() * 2);
+        bytes.extend_from_slice(&[0xFE, 0xFF]);
+        for u in title.encode_utf16() {
+            bytes.extend_from_slice(&u.to_be_bytes());
+        }
+        Object::String(bytes, lopdf::StringFormat::Hexadecimal)
+    };
     let info_id = doc.add_object(dictionary! {
-        "Title" => lopdf::text_string(&title),
+        "Title" => title_obj,
         "Creator" => Object::string_literal("Paperbat"),
     });
     let catalog_id = doc.add_object(dictionary! {
