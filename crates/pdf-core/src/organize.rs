@@ -1,8 +1,8 @@
 use crate::page::standalone_page;
 use crate::{PdfError, Result};
-use lopdf::{Document, Object, ObjectId, dictionary};
+use lopdf::{Dictionary, Document, Object, ObjectId, dictionary};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -80,6 +80,30 @@ pub fn parse_page_ranges(spec: &str, total_pages: u32) -> Result<Vec<u32>> {
 }
 
 /// Merge multiple PDF files into a single PDF while renumbering all objects safely.
+///
+/// Document structure survives the merge, not just the pages:
+///
+/// - Outline trees from every input are spliced under one `/Outlines` root in
+///   input order. Destination page references keep working because object ids
+///   are renumbered per input before copying; integer (0-based) page
+///   destinations in outline items, link annotations and named destinations
+///   are shifted by the number of pages before their file.
+/// - Named destinations (`/Dests` and the `/Names` -> `/Dests` name tree) are
+///   merged into one catalog `/Dests` dictionary. A name already taken by an
+///   earlier file is renamed with a `-2`, `-3`, ... suffix and references to
+///   it from that file's outlines and link annotations are rewritten.
+/// - `/AcroForm` dictionaries are merged: fields are concatenated,
+///   `/NeedAppearances` is OR-ed, `/SigFlags` bits are OR-ed, `/DA` and `/Q`
+///   come from the first file that sets them, and `/DR` resources are merged
+///   per category (a colliding font resource backed by a different font is
+///   renamed and the `/DA` strings of that file's fields follow). A field
+///   whose fully-qualified name duplicates an earlier file's field is renamed
+///   with a ` (2)`, ` (3)`, ... suffix so both fields stay independent.
+///   `/XFA` is dropped when several forms merge, since it would describe
+///   only one of them; a single form is carried over verbatim.
+/// - The `/Info` dictionary, XMP `/Metadata` stream, `/PageMode` and `/Lang`
+///   come from the first input. Without a first-file `/PageMode`, merged
+///   outlines select `UseOutlines`.
 pub fn merge_pdfs(inputs: &[PathBuf], output: &Path) -> Result<u32> {
     if inputs.is_empty() {
         return Err(PdfError::InvalidInput(
@@ -93,14 +117,21 @@ pub fn merge_pdfs(inputs: &[PathBuf], output: &Path) -> Result<u32> {
     // Reserved first so that no object of the inputs can take these ids.
     let pages_id = merged.new_object_id();
     let catalog_id = merged.new_object_id();
+    let outlines_id = merged.new_object_id();
+    let acroform_id = merged.new_object_id();
     let mut max_id = merged.max_id + 1;
 
-    for path in inputs {
+    let mut structure = MergeStructure::default();
+    let mut page_offset: i64 = 0;
+    for (index, path) in inputs.iter().enumerate() {
         let mut doc = Document::load(path)?;
         doc.renumber_objects_with(max_id);
         max_id = doc.max_id + 1;
 
         let page_ids: Vec<ObjectId> = doc.get_pages().into_values().collect();
+        structure.absorb(&mut doc, index == 0, page_offset);
+        page_offset += page_ids.len() as i64;
+
         for page_id in page_ids {
             let page = standalone_page(&doc, page_id)?;
             documents_pages.push((page_id, Object::Dictionary(page)));
@@ -138,14 +169,48 @@ pub fn merge_pdfs(inputs: &[PathBuf], output: &Path) -> Result<u32> {
         .objects
         .insert(pages_id, Object::Dictionary(pages_dict));
 
-    let catalog_dict = dictionary! {
+    let mut catalog_dict = dictionary! {
         "Type" => "Catalog",
         "Pages" => pages_id,
     };
+    let has_outlines = structure.splice_outlines(&mut merged.objects, outlines_id);
+    if let Some(outlines_root) = has_outlines {
+        merged.objects.insert(outlines_id, outlines_root);
+        catalog_dict.set("Outlines", outlines_id);
+    }
+    if let Some(acroform) = structure.acroform_dict() {
+        merged
+            .objects
+            .insert(acroform_id, Object::Dictionary(acroform));
+        catalog_dict.set("AcroForm", acroform_id);
+    }
+    if !structure.named_dests.is_empty() {
+        let mut dests = Dictionary::new();
+        for (name, value) in &structure.named_dests {
+            dests.set(name.clone(), value.clone());
+        }
+        catalog_dict.set("Dests", Object::Dictionary(dests));
+    }
+    if let Some(metadata) = &structure.metadata {
+        catalog_dict.set("Metadata", metadata.clone());
+    }
+    match &structure.page_mode {
+        Some(page_mode) => catalog_dict.set("PageMode", page_mode.clone()),
+        None if catalog_dict.has(b"Outlines") => {
+            catalog_dict.set("PageMode", Object::Name(b"UseOutlines".to_vec()));
+        }
+        None => {}
+    }
+    if let Some(lang) = &structure.lang {
+        catalog_dict.set("Lang", lang.clone());
+    }
     merged
         .objects
         .insert(catalog_id, Object::Dictionary(catalog_dict));
     merged.trailer.set("Root", catalog_id);
+    if let Some(info) = &structure.info {
+        merged.trailer.set("Info", info.clone());
+    }
 
     merged.max_id = merged.objects.keys().map(|(id, _)| *id).max().unwrap_or(1);
     merged.prune_objects();
@@ -154,6 +219,954 @@ pub fn merge_pdfs(inputs: &[PathBuf], output: &Path) -> Result<u32> {
 
     crate::save_doc_atomic(&mut merged, output)?;
     Ok(page_count)
+}
+
+/// One input's top-level outline chain, ready to splice under a shared root.
+struct OutlineChain {
+    top_ids: Vec<ObjectId>,
+    /// Items a viewer shows with the tree as stored (collapsed subtrees
+    /// count as their root item only); summed into the merged root `/Count`.
+    visible_count: i64,
+}
+
+/// Document structure collected across the inputs of a merge, in input order.
+#[derive(Default)]
+struct MergeStructure {
+    outline_chains: Vec<OutlineChain>,
+    /// Merged named destinations under their final (collision-free) names.
+    named_dests: Vec<(Vec<u8>, Object)>,
+    dest_names: HashSet<String>,
+    acroform_count: usize,
+    first_acroform: Option<Dictionary>,
+    fields: Vec<Object>,
+    need_appearances: bool,
+    sig_flags: i64,
+    default_appearance: Option<Object>,
+    quadding: Option<Object>,
+    resources: Dictionary,
+    /// `/BaseFont` behind each merged `/DR` `/Font` entry, so a later file
+    /// reusing a resource name for the same font needs no rename.
+    resource_font_bases: HashMap<Vec<u8>, Option<Vec<u8>>>,
+    calculation_order: Vec<Object>,
+    /// Fully-qualified field names already present from earlier inputs.
+    field_names: HashSet<String>,
+    info: Option<Object>,
+    metadata: Option<Object>,
+    page_mode: Option<Object>,
+    lang: Option<Object>,
+}
+
+impl MergeStructure {
+    /// Collect one renumbered input's structure, rewriting its destinations
+    /// and duplicate names in place before its objects are copied over.
+    /// `page_offset` is the number of pages earlier inputs contribute.
+    fn absorb(&mut self, doc: &mut Document, is_first: bool, page_offset: i64) {
+        let catalog = catalog_dict(doc).unwrap_or_default();
+        if is_first {
+            self.info = doc.trailer.get(b"Info").ok().cloned();
+            self.metadata = catalog.get(b"Metadata").ok().cloned();
+            self.page_mode = catalog.get(b"PageMode").ok().cloned();
+            self.lang = catalog.get(b"Lang").ok().cloned();
+        }
+
+        // Named destinations first: the rename map they produce is needed to
+        // rewrite references from this file's outlines and link annotations.
+        // One visited set guards every indirect destination/action object of
+        // this file against being shifted twice through shared references.
+        let mut visited_dests: HashSet<ObjectId> = HashSet::new();
+        let mut dest_renames: HashMap<String, String> = HashMap::new();
+        for (name, mut value) in collect_named_dests(doc, &catalog) {
+            let final_name = if self.dest_names.contains(&name) {
+                let renamed = unique_name(&name, "-", &self.dest_names);
+                dest_renames.insert(name, renamed.clone());
+                renamed
+            } else {
+                name
+            };
+            adjust_dest(
+                &mut value,
+                &mut doc.objects,
+                page_offset,
+                &HashMap::new(),
+                &mut visited_dests,
+            );
+            self.dest_names.insert(final_name.clone());
+            self.named_dests.push((final_name.into_bytes(), value));
+        }
+
+        if let Some(chain) = outline_chain(doc, &catalog) {
+            // One walk from the first top-level item reaches the whole tree
+            // through /Next and /First links; starting again at later items
+            // would shift their integer destinations more than once.
+            if let Some(first_top) = chain.top_ids.first() {
+                adjust_outline_subtree(
+                    doc,
+                    *first_top,
+                    page_offset,
+                    &dest_renames,
+                    &mut visited_dests,
+                );
+            }
+            self.outline_chains.push(chain);
+        }
+        adjust_link_annotations(doc, page_offset, &dest_renames, &mut visited_dests);
+
+        if let Some(acroform) = catalog
+            .get(b"AcroForm")
+            .ok()
+            .and_then(|obj| dict_of(doc, obj))
+        {
+            self.absorb_acroform(doc, acroform);
+        }
+    }
+
+    fn absorb_acroform(&mut self, doc: &mut Document, acroform: Dictionary) {
+        self.acroform_count += 1;
+        if self.first_acroform.is_none() {
+            self.first_acroform = Some(acroform.clone());
+        }
+        self.need_appearances |= acroform
+            .get(b"NeedAppearances")
+            .ok()
+            .and_then(|o| o.as_bool().ok())
+            .unwrap_or(false);
+        self.sig_flags |= acroform
+            .get(b"SigFlags")
+            .ok()
+            .and_then(|o| o.as_i64().ok())
+            .unwrap_or(0);
+        if self.quadding.is_none() {
+            self.quadding = acroform.get(b"Q").ok().cloned();
+        }
+        if let Some(order) = acroform.get(b"CO").ok().and_then(|obj| array_of(doc, obj)) {
+            self.calculation_order.extend(order);
+        }
+
+        let font_renames = self.merge_form_resources(doc, &acroform);
+        if self.default_appearance.is_none()
+            && let Some(mut da) = acroform.get(b"DA").ok().cloned()
+        {
+            rewrite_da_object(&mut da, &mut doc.objects, &font_renames);
+            self.default_appearance = Some(da);
+        }
+
+        let mut fields = acroform
+            .get(b"Fields")
+            .ok()
+            .and_then(|obj| array_of(doc, obj))
+            .unwrap_or_default();
+        let mut ctx = FieldRename {
+            earlier_names: &self.field_names,
+            own_names: collect_field_names(doc, &fields),
+            renamed: HashMap::new(),
+            font_renames: &font_renames,
+            visited: HashSet::new(),
+        };
+        for field in &mut fields {
+            ctx.process(field, &mut doc.objects, "", "");
+        }
+        self.field_names.extend(ctx.renamed.into_values());
+        self.fields.extend(fields);
+    }
+
+    /// Merge one `/AcroForm` `/DR` into the shared resources, returning the
+    /// font resource renames this file's `/DA` strings must follow.
+    fn merge_form_resources(
+        &mut self,
+        doc: &Document,
+        acroform: &Dictionary,
+    ) -> Vec<(Vec<u8>, Vec<u8>)> {
+        let mut font_renames = Vec::new();
+        let Some(resources) = acroform.get(b"DR").ok().and_then(|obj| dict_of(doc, obj)) else {
+            return font_renames;
+        };
+        for (category, value) in resources.iter() {
+            if category == b"ProcSet" {
+                self.merge_proc_set(doc, value);
+                continue;
+            }
+            let Some(entries) = dict_of(doc, value) else {
+                if !self.resources.has(category) {
+                    self.resources.set(category.clone(), value.clone());
+                }
+                continue;
+            };
+            let mut merged_entries = self
+                .resources
+                .get(category)
+                .ok()
+                .and_then(|obj| obj.as_dict().ok())
+                .cloned()
+                .unwrap_or_default();
+            for (name, entry) in entries.iter() {
+                if !merged_entries.has(name) {
+                    merged_entries.set(name.clone(), entry.clone());
+                    if category == b"Font" {
+                        self.resource_font_bases
+                            .insert(name.clone(), base_font_of(doc, entry));
+                    }
+                } else if category == b"Font"
+                    && self.resource_font_bases.get(name) != Some(&base_font_of(doc, entry))
+                {
+                    // Same resource name, different font: keep both, renamed,
+                    // instead of silently restyling this file's fields.
+                    let taken: HashSet<String> = merged_entries
+                        .iter()
+                        .map(|(key, _)| String::from_utf8_lossy(key).into_owned())
+                        .collect();
+                    let renamed =
+                        unique_name(&String::from_utf8_lossy(name), "-", &taken).into_bytes();
+                    merged_entries.set(renamed.clone(), entry.clone());
+                    self.resource_font_bases
+                        .insert(renamed.clone(), base_font_of(doc, entry));
+                    font_renames.push((name.clone(), renamed));
+                }
+                // Any other collision keeps the earlier file's entry.
+            }
+            self.resources
+                .set(category.clone(), Object::Dictionary(merged_entries));
+        }
+        font_renames
+    }
+
+    fn merge_proc_set(&mut self, doc: &Document, value: &Object) {
+        let Some(names) = array_of(doc, value) else {
+            return;
+        };
+        let mut merged = self
+            .resources
+            .get(b"ProcSet")
+            .ok()
+            .and_then(|obj| obj.as_array().ok())
+            .cloned()
+            .unwrap_or_default();
+        for name in names {
+            if !merged.contains(&name) {
+                merged.push(name);
+            }
+        }
+        self.resources.set("ProcSet", Object::Array(merged));
+    }
+
+    /// Link every collected outline chain under one root and return that
+    /// root object, or `None` when no input had outlines.
+    fn splice_outlines(
+        &self,
+        objects: &mut BTreeMap<ObjectId, Object>,
+        root_id: ObjectId,
+    ) -> Option<Object> {
+        let first = self.outline_chains.first()?.top_ids.first().copied()?;
+        let last = self.outline_chains.last()?.top_ids.last().copied()?;
+        let visible_count: i64 = self
+            .outline_chains
+            .iter()
+            .map(|chain| chain.visible_count)
+            .sum();
+        for (index, chain) in self.outline_chains.iter().enumerate() {
+            for (position, top_id) in chain.top_ids.iter().enumerate() {
+                let Some(dict) = objects
+                    .get_mut(top_id)
+                    .and_then(|obj| obj.as_dict_mut().ok())
+                else {
+                    continue;
+                };
+                dict.set("Parent", root_id);
+                if position == 0 {
+                    match index
+                        .checked_sub(1)
+                        .and_then(|prev| self.outline_chains[prev].top_ids.last())
+                    {
+                        Some(prev_last) => dict.set("Prev", *prev_last),
+                        None => {
+                            dict.remove(b"Prev");
+                        }
+                    }
+                }
+                if position + 1 == chain.top_ids.len() {
+                    match self
+                        .outline_chains
+                        .get(index + 1)
+                        .and_then(|next| next.top_ids.first())
+                    {
+                        Some(next_first) => dict.set("Next", *next_first),
+                        None => {
+                            dict.remove(b"Next");
+                        }
+                    }
+                }
+            }
+        }
+        Some(Object::Dictionary(dictionary! {
+            "Type" => "Outlines",
+            "First" => first,
+            "Last" => last,
+            "Count" => visible_count,
+        }))
+    }
+
+    /// The merged `/AcroForm` dictionary, or `None` when no input had one.
+    /// A single form is carried over verbatim (keeping e.g. `/XFA`); several
+    /// forms combine as documented on [`merge_pdfs`].
+    fn acroform_dict(&self) -> Option<Dictionary> {
+        match self.acroform_count {
+            0 => None,
+            1 => self.first_acroform.clone(),
+            _ => {
+                let mut acroform = Dictionary::new();
+                acroform.set("Fields", Object::Array(self.fields.clone()));
+                if self.need_appearances {
+                    acroform.set("NeedAppearances", true);
+                }
+                if self.sig_flags != 0 {
+                    acroform.set("SigFlags", self.sig_flags);
+                }
+                if let Some(da) = &self.default_appearance {
+                    acroform.set("DA", da.clone());
+                }
+                if let Some(q) = &self.quadding {
+                    acroform.set("Q", q.clone());
+                }
+                if self.resources.iter().next().is_some() {
+                    acroform.set("DR", Object::Dictionary(self.resources.clone()));
+                }
+                if !self.calculation_order.is_empty() {
+                    acroform.set("CO", Object::Array(self.calculation_order.clone()));
+                }
+                Some(acroform)
+            }
+        }
+    }
+}
+
+/// The catalog dictionary of a document, cloned.
+fn catalog_dict(doc: &Document) -> Option<Dictionary> {
+    let root_id = doc.trailer.get(b"Root").ok()?.as_reference().ok()?;
+    doc.get_object(root_id).ok()?.as_dict().ok().cloned()
+}
+
+/// Resolve an object that may be an indirect reference to a cloned dictionary.
+fn dict_of(doc: &Document, obj: &Object) -> Option<Dictionary> {
+    match obj {
+        Object::Reference(id) => doc.get_object(*id).ok()?.as_dict().ok().cloned(),
+        Object::Dictionary(dict) => Some(dict.clone()),
+        Object::Stream(stream) => Some(stream.dict.clone()),
+        _ => None,
+    }
+}
+
+/// Resolve an object that may be an indirect reference to a cloned array.
+fn array_of(doc: &Document, obj: &Object) -> Option<Vec<Object>> {
+    match obj {
+        Object::Reference(id) => doc.get_object(*id).ok()?.as_array().ok().cloned(),
+        Object::Array(array) => Some(array.clone()),
+        _ => None,
+    }
+}
+
+/// Decode a PDF text string (UTF-16 with BOM, otherwise bytes as-is).
+fn decode_pdf_string(bytes: &[u8]) -> String {
+    if bytes.len() >= 2 && bytes[0] == 0xFE && bytes[1] == 0xFF {
+        let units: Vec<u16> = bytes[2..]
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|pair| u16::from_be_bytes([pair[0], pair[1]]))
+            .collect();
+        return String::from_utf16_lossy(&units);
+    }
+    if bytes.len() >= 2 && bytes[0] == 0xFF && bytes[1] == 0xFE {
+        let units: Vec<u16> = bytes[2..]
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+            .collect();
+        return String::from_utf16_lossy(&units);
+    }
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
+/// Re-encode `text` the way `original` was encoded (UTF-16 BOM or plain).
+fn encode_like(original: &[u8], text: &str) -> Vec<u8> {
+    if original.starts_with(&[0xFE, 0xFF]) {
+        let mut bytes = vec![0xFE, 0xFF];
+        for unit in text.encode_utf16() {
+            bytes.extend_from_slice(&unit.to_be_bytes());
+        }
+        bytes
+    } else if original.starts_with(&[0xFF, 0xFE]) {
+        let mut bytes = vec![0xFF, 0xFE];
+        for unit in text.encode_utf16() {
+            bytes.extend_from_slice(&unit.to_le_bytes());
+        }
+        bytes
+    } else {
+        text.as_bytes().to_vec()
+    }
+}
+
+/// First free `name`, `name{separator}2`, `name{separator}3`, ... variant.
+fn unique_name(name: &str, separator: &str, taken: &HashSet<String>) -> String {
+    let mut suffix = 2;
+    loop {
+        let candidate = format!("{name}{separator}{suffix}");
+        if !taken.contains(&candidate) {
+            return candidate;
+        }
+        suffix += 1;
+    }
+}
+
+/// Every named destination of a document: the legacy catalog `/Dests`
+/// dictionary plus the `/Names` -> `/Dests` name tree (which wins on a
+/// duplicate name, matching how readers resolve them).
+fn collect_named_dests(doc: &Document, catalog: &Dictionary) -> Vec<(String, Object)> {
+    let mut entries: Vec<(String, Object)> = Vec::new();
+    let mut upsert = |name: String, value: Object| match entries
+        .iter_mut()
+        .find(|(existing, _)| *existing == name)
+    {
+        Some(slot) => slot.1 = value,
+        None => entries.push((name, value)),
+    };
+    if let Some(dests) = catalog.get(b"Dests").ok().and_then(|obj| dict_of(doc, obj)) {
+        for (name, value) in dests.iter() {
+            upsert(String::from_utf8_lossy(name).into_owned(), value.clone());
+        }
+    }
+    if let Some(names) = catalog.get(b"Names").ok().and_then(|obj| dict_of(doc, obj))
+        && let Ok(tree) = names.get(b"Dests")
+    {
+        let mut visited = HashSet::new();
+        walk_dest_name_tree(doc, tree, &mut visited, 0, &mut upsert);
+    }
+    entries
+}
+
+fn walk_dest_name_tree(
+    doc: &Document,
+    node: &Object,
+    visited: &mut HashSet<ObjectId>,
+    depth: u32,
+    upsert: &mut impl FnMut(String, Object),
+) {
+    if depth > 32 {
+        return;
+    }
+    if let Object::Reference(id) = node
+        && !visited.insert(*id)
+    {
+        return;
+    }
+    let Some(dict) = dict_of(doc, node) else {
+        return;
+    };
+    if let Some(pairs) = dict.get(b"Names").ok().and_then(|obj| array_of(doc, obj)) {
+        for pair in pairs.as_chunks::<2>().0 {
+            let name = match &pair[0] {
+                Object::String(bytes, _) => decode_pdf_string(bytes),
+                Object::Name(name) => String::from_utf8_lossy(name).into_owned(),
+                _ => continue,
+            };
+            upsert(name, pair[1].clone());
+        }
+    }
+    if let Some(kids) = dict.get(b"Kids").ok().and_then(|obj| array_of(doc, obj)) {
+        for kid in &kids {
+            walk_dest_name_tree(doc, kid, visited, depth + 1, upsert);
+        }
+    }
+}
+
+/// A document's top-level outline chain, following `/Next` links with cycle
+/// protection. `None` when the document has no (readable) outlines.
+fn outline_chain(doc: &Document, catalog: &Dictionary) -> Option<OutlineChain> {
+    let outlines = catalog
+        .get(b"Outlines")
+        .ok()
+        .and_then(|obj| dict_of(doc, obj))?;
+    let mut current = outlines.get(b"First").ok()?.as_reference().ok()?;
+    let mut top_ids = Vec::new();
+    let mut visible_count: i64 = 0;
+    let mut visited = HashSet::new();
+    loop {
+        if !visited.insert(current) {
+            break;
+        }
+        let dict = doc.get_object(current).ok()?.as_dict().ok()?;
+        // A positive /Count adds that many visible descendants; a negative
+        // one means the subtree is collapsed to this item alone.
+        let descendants = dict
+            .get(b"Count")
+            .ok()
+            .and_then(|o| o.as_i64().ok())
+            .unwrap_or(0)
+            .max(0);
+        visible_count += 1 + descendants;
+        top_ids.push(current);
+        match dict.get(b"Next").ok().and_then(|o| o.as_reference().ok()) {
+            Some(next) => current = next,
+            None => break,
+        }
+    }
+    if top_ids.is_empty() {
+        None
+    } else {
+        Some(OutlineChain {
+            top_ids,
+            visible_count,
+        })
+    }
+}
+
+/// Shift/rename the destinations of an outline item and its whole subtree.
+fn adjust_outline_subtree(
+    doc: &mut Document,
+    first_id: ObjectId,
+    page_offset: i64,
+    dest_renames: &HashMap<String, String>,
+    visited_dests: &mut HashSet<ObjectId>,
+) {
+    let mut item_ids = Vec::new();
+    collect_outline_ids(doc, first_id, 0, &mut HashSet::new(), &mut item_ids);
+    for item_id in item_ids {
+        adjust_dict_object(doc, item_id, page_offset, dest_renames, visited_dests);
+    }
+}
+
+fn collect_outline_ids(
+    doc: &Document,
+    first_id: ObjectId,
+    depth: u32,
+    visited: &mut HashSet<ObjectId>,
+    out: &mut Vec<ObjectId>,
+) {
+    if depth > 64 {
+        return;
+    }
+    let mut current = Some(first_id);
+    while let Some(item_id) = current {
+        if !visited.insert(item_id) {
+            break;
+        }
+        let Some(dict) = doc
+            .get_object(item_id)
+            .ok()
+            .and_then(|obj| obj.as_dict().ok())
+        else {
+            break;
+        };
+        out.push(item_id);
+        if let Ok(child_id) = dict.get(b"First").and_then(Object::as_reference) {
+            collect_outline_ids(doc, child_id, depth + 1, visited, out);
+        }
+        current = dict.get(b"Next").ok().and_then(|o| o.as_reference().ok());
+    }
+}
+
+/// Shift/rename destinations of every link annotation in a document.
+fn adjust_link_annotations(
+    doc: &mut Document,
+    page_offset: i64,
+    dest_renames: &HashMap<String, String>,
+    visited_dests: &mut HashSet<ObjectId>,
+) {
+    if page_offset == 0 && dest_renames.is_empty() {
+        return;
+    }
+    let link_ids: Vec<ObjectId> = doc
+        .objects
+        .iter()
+        .filter(|(_, obj)| {
+            obj.as_dict().is_ok_and(|dict| {
+                dict.get(b"Subtype")
+                    .ok()
+                    .and_then(|o| o.as_name().ok())
+                    .is_some_and(|name| name == b"Link")
+            })
+        })
+        .map(|(id, _)| *id)
+        .collect();
+    for link_id in link_ids {
+        adjust_dict_object(doc, link_id, page_offset, dest_renames, visited_dests);
+    }
+}
+
+/// Apply [`adjust_link_dict`] to one indirect dictionary object, taking it
+/// out of the map first so indirect destinations can be edited through it.
+fn adjust_dict_object(
+    doc: &mut Document,
+    object_id: ObjectId,
+    page_offset: i64,
+    dest_renames: &HashMap<String, String>,
+    visited_dests: &mut HashSet<ObjectId>,
+) {
+    if page_offset == 0 && dest_renames.is_empty() {
+        return;
+    }
+    if let Some(mut object) = doc.objects.remove(&object_id) {
+        if let Ok(dict) = object.as_dict_mut() {
+            adjust_link_dict(
+                dict,
+                &mut doc.objects,
+                page_offset,
+                dest_renames,
+                visited_dests,
+            );
+        }
+        doc.objects.insert(object_id, object);
+    }
+}
+
+/// Shift/rename the `/Dest` and `/GoTo` action destination of a dictionary
+/// (an outline item or a link annotation). Remote (`/GoToR`) and other
+/// actions point outside this document and are left alone.
+fn adjust_link_dict(
+    dict: &mut Dictionary,
+    objects: &mut BTreeMap<ObjectId, Object>,
+    page_offset: i64,
+    dest_renames: &HashMap<String, String>,
+    visited_dests: &mut HashSet<ObjectId>,
+) {
+    if let Ok(dest) = dict.get_mut(b"Dest") {
+        adjust_dest(dest, objects, page_offset, dest_renames, visited_dests);
+    }
+    if let Ok(action) = dict.get_mut(b"A") {
+        adjust_action(action, objects, page_offset, dest_renames, visited_dests);
+    }
+}
+
+fn adjust_action(
+    action: &mut Object,
+    objects: &mut BTreeMap<ObjectId, Object>,
+    page_offset: i64,
+    dest_renames: &HashMap<String, String>,
+    visited_dests: &mut HashSet<ObjectId>,
+) {
+    match action {
+        Object::Dictionary(dict) => {
+            let is_goto = match dict.get(b"S").ok().and_then(|o| o.as_name().ok()) {
+                Some(name) => name == b"GoTo",
+                None => true,
+            };
+            if is_goto && let Ok(dest) = dict.get_mut(b"D") {
+                adjust_dest(dest, objects, page_offset, dest_renames, visited_dests);
+            }
+            if let Ok(next) = dict.get_mut(b"Next") {
+                adjust_action(next, objects, page_offset, dest_renames, visited_dests);
+            }
+        }
+        Object::Array(actions) => {
+            for action in actions {
+                adjust_action(action, objects, page_offset, dest_renames, visited_dests);
+            }
+        }
+        Object::Reference(id) => {
+            let id = *id;
+            if visited_dests.insert(id)
+                && let Some(mut target) = objects.remove(&id)
+            {
+                adjust_action(
+                    &mut target,
+                    objects,
+                    page_offset,
+                    dest_renames,
+                    visited_dests,
+                );
+                objects.insert(id, target);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Shift an integer page destination by `page_offset` and rewrite a named
+/// destination through `dest_renames`. Page-reference destinations need no
+/// change: renumbering already pointed them at the copied pages.
+fn adjust_dest(
+    dest: &mut Object,
+    objects: &mut BTreeMap<ObjectId, Object>,
+    page_offset: i64,
+    dest_renames: &HashMap<String, String>,
+    visited_dests: &mut HashSet<ObjectId>,
+) {
+    match dest {
+        Object::Array(array) => {
+            if let Some(Object::Integer(page)) = array.first_mut() {
+                *page += page_offset;
+            }
+        }
+        Object::Dictionary(dict) => {
+            if let Ok(inner) = dict.get_mut(b"D") {
+                adjust_dest(inner, objects, page_offset, dest_renames, visited_dests);
+            }
+        }
+        Object::String(bytes, _) => {
+            if let Some(renamed) = dest_renames.get(&decode_pdf_string(bytes)) {
+                *bytes = encode_like(bytes, renamed);
+            }
+        }
+        Object::Name(name) => {
+            if let Some(renamed) = dest_renames.get(&String::from_utf8_lossy(name).into_owned()) {
+                *name = renamed.clone().into_bytes();
+            }
+        }
+        Object::Reference(id) => {
+            let id = *id;
+            if visited_dests.insert(id)
+                && let Some(mut target) = objects.remove(&id)
+            {
+                adjust_dest(
+                    &mut target,
+                    objects,
+                    page_offset,
+                    dest_renames,
+                    visited_dests,
+                );
+                objects.insert(id, target);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// The `/BaseFont` name behind a `/DR` font entry, when it has one.
+fn base_font_of(doc: &Document, entry: &Object) -> Option<Vec<u8>> {
+    dict_of(doc, entry)?
+        .get(b"BaseFont")
+        .ok()?
+        .as_name()
+        .ok()
+        .map(<[u8]>::to_vec)
+}
+
+/// Fully-qualified names of every named field in a field tree.
+fn collect_field_names(doc: &Document, fields: &[Object]) -> HashSet<String> {
+    fn walk(
+        doc: &Document,
+        field: &Object,
+        parent: &str,
+        visited: &mut HashSet<ObjectId>,
+        out: &mut HashSet<String>,
+    ) {
+        if let Object::Reference(id) = field
+            && !visited.insert(*id)
+        {
+            return;
+        }
+        let Some(dict) = dict_of(doc, field) else {
+            return;
+        };
+        let partial = field_partial_name(&dict);
+        let full = join_field_name(parent, &partial);
+        if !partial.is_empty() {
+            out.insert(full.clone());
+        }
+        if let Some(kids) = dict.get(b"Kids").ok().and_then(|obj| array_of(doc, obj)) {
+            for kid in &kids {
+                walk(doc, kid, &full, visited, out);
+            }
+        }
+    }
+
+    let mut names = HashSet::new();
+    let mut visited = HashSet::new();
+    for field in fields {
+        walk(doc, field, "", &mut visited, &mut names);
+    }
+    names
+}
+
+fn field_partial_name(dict: &Dictionary) -> String {
+    dict.get(b"T")
+        .ok()
+        .and_then(|obj| obj.as_str().ok())
+        .map(decode_pdf_string)
+        .unwrap_or_default()
+}
+
+fn join_field_name(parent: &str, partial: &str) -> String {
+    if parent.is_empty() {
+        partial.to_string()
+    } else if partial.is_empty() {
+        parent.to_string()
+    } else {
+        format!("{parent}.{partial}")
+    }
+}
+
+/// Renames one input's fields whose fully-qualified name an earlier input
+/// already used, and follows `/DR` font renames in `/DA` strings. Duplicate
+/// names within the same input are one field with several widgets in PDF
+/// semantics, so they are renamed together, never split.
+struct FieldRename<'a> {
+    earlier_names: &'a HashSet<String>,
+    own_names: HashSet<String>,
+    /// Original fully-qualified name -> final fully-qualified name.
+    renamed: HashMap<String, String>,
+    font_renames: &'a [(Vec<u8>, Vec<u8>)],
+    visited: HashSet<ObjectId>,
+}
+
+impl FieldRename<'_> {
+    fn process(
+        &mut self,
+        field: &mut Object,
+        objects: &mut BTreeMap<ObjectId, Object>,
+        parent_original: &str,
+        parent_final: &str,
+    ) {
+        match field {
+            Object::Reference(id) => {
+                let id = *id;
+                if self.visited.insert(id)
+                    && let Some(mut target) = objects.remove(&id)
+                {
+                    self.process(&mut target, objects, parent_original, parent_final);
+                    objects.insert(id, target);
+                }
+            }
+            Object::Dictionary(dict) => {
+                self.process_dict(dict, objects, parent_original, parent_final);
+            }
+            _ => {}
+        }
+    }
+
+    fn process_dict(
+        &mut self,
+        dict: &mut Dictionary,
+        objects: &mut BTreeMap<ObjectId, Object>,
+        parent_original: &str,
+        parent_final: &str,
+    ) {
+        if let Ok(da) = dict.get_mut(b"DA") {
+            rewrite_da_object(da, objects, self.font_renames);
+        }
+
+        let partial = field_partial_name(dict);
+        let (original_full, final_full) = if partial.is_empty() {
+            (parent_original.to_string(), parent_final.to_string())
+        } else {
+            let original_full = join_field_name(parent_original, &partial);
+            let final_full = match self.renamed.get(&original_full) {
+                Some(final_full) => final_full.clone(),
+                None => {
+                    let candidate = join_field_name(parent_final, &partial);
+                    let final_full = if self.earlier_names.contains(&candidate) {
+                        let mut suffix = 2;
+                        loop {
+                            let renamed_partial = format!("{partial} ({suffix})");
+                            let renamed_full = join_field_name(parent_final, &renamed_partial);
+                            if !self.earlier_names.contains(&renamed_full)
+                                && !self.own_names.contains(&renamed_full)
+                                && !self.renamed.values().any(|v| v == &renamed_full)
+                            {
+                                break renamed_full;
+                            }
+                            suffix += 1;
+                        }
+                    } else {
+                        candidate
+                    };
+                    self.renamed
+                        .insert(original_full.clone(), final_full.clone());
+                    final_full
+                }
+            };
+            // Write the final partial name back (a no-op unless renamed,
+            // including repeat widgets of an already-renamed field).
+            let final_partial = final_full
+                .strip_prefix(parent_final)
+                .map(|rest| rest.strip_prefix('.').unwrap_or(rest))
+                .unwrap_or(&final_full);
+            if final_partial != partial
+                && let Ok(Object::String(bytes, _)) = dict.get_mut(b"T")
+            {
+                *bytes = encode_like(bytes, final_partial);
+            }
+            (original_full, final_full)
+        };
+
+        match dict.get_mut(b"Kids") {
+            Ok(Object::Array(kids)) => {
+                for kid in kids {
+                    self.process(kid, objects, &original_full, &final_full);
+                }
+            }
+            Ok(Object::Reference(id)) => {
+                let id = *id;
+                if self.visited.insert(id)
+                    && let Some(mut target) = objects.remove(&id)
+                {
+                    if let Ok(kids) = target.as_array_mut() {
+                        for kid in kids {
+                            self.process(kid, objects, &original_full, &final_full);
+                        }
+                    }
+                    objects.insert(id, target);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Point a `/DA` appearance string at renamed `/DR` font resources.
+fn rewrite_da_object(
+    da: &mut Object,
+    objects: &mut BTreeMap<ObjectId, Object>,
+    font_renames: &[(Vec<u8>, Vec<u8>)],
+) {
+    if font_renames.is_empty() {
+        return;
+    }
+    match da {
+        Object::String(bytes, _) => {
+            let mut text = String::from_utf8_lossy(bytes).into_owned();
+            for (old, new) in font_renames {
+                text = replace_font_token(
+                    &text,
+                    &String::from_utf8_lossy(old),
+                    &String::from_utf8_lossy(new),
+                );
+            }
+            *bytes = text.into_bytes();
+        }
+        Object::Reference(id) => {
+            let id = *id;
+            if let Some(mut target) = objects.remove(&id) {
+                rewrite_da_object(&mut target, objects, font_renames);
+                objects.insert(id, target);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Replace `/old` font tokens in a `/DA` string, leaving longer resource
+/// names that merely start with `old` untouched.
+fn replace_font_token(text: &str, old: &str, new: &str) -> String {
+    let token = format!("/{old}");
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(pos) = rest.find(&token) {
+        let after = &rest[pos + token.len()..];
+        let boundary = after
+            .chars()
+            .next()
+            .is_none_or(|c| c.is_whitespace() || "/<>[]()%".contains(c));
+        out.push_str(&rest[..pos]);
+        if boundary {
+            out.push('/');
+            out.push_str(new);
+        } else {
+            out.push_str(&token);
+        }
+        rest = after;
+    }
+    out.push_str(rest);
+    out
 }
 
 /// Extract specific pages (preserving requested order) into a new PDF.

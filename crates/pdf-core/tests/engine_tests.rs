@@ -1087,3 +1087,437 @@ fn kerning_line_merge_exact_widths_and_unified_edit_replace() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Build a small PDF carrying every piece of document structure a merge must
+/// preserve: a nested outline (reference, named and integer destinations),
+/// AcroForm fields (one widget as a kid, one merged into the field), a named
+/// destination, `/Info` metadata and an XMP `/Metadata` stream.
+///
+/// `variant` 1 uses the legacy catalog `/Dests` dictionary and points its
+/// named destination at page 2; variant 2 uses a `/Names` -> `/Dests` name
+/// tree with the same destination name pointing at page 3, so merging the two
+/// exercises the name-collision path. Both carry a field called `name` and a
+/// `/DR` font resource called `/Helv` backed by different font objects.
+fn build_structured_pdf(path: &std::path::Path, variant: u32, page_count: u32) {
+    use lopdf::{Document, Object, Stream, dictionary};
+
+    let mut doc = Document::with_version("1.5");
+    let pages_id = doc.new_object_id();
+    let base_font = if variant == 1 { "Helvetica" } else { "Courier" };
+    let font_id = doc.add_object(dictionary! {
+        "Type" => "Font", "Subtype" => "Type1", "BaseFont" => base_font,
+    });
+    let resources_id = doc.add_object(dictionary! {
+        "Font" => dictionary! { "Helv" => font_id },
+    });
+
+    let mut page_ids = Vec::new();
+    let mut kids = Vec::new();
+    for _ in 0..page_count {
+        let page_id = doc.add_object(dictionary! {
+            "Type" => "Page",
+            "Parent" => pages_id,
+            "MediaBox" => vec![0.into(), 0.into(), 595.into(), 842.into()],
+            "Resources" => resources_id,
+        });
+        page_ids.push(page_id);
+        kids.push(Object::Reference(page_id));
+    }
+    doc.objects.insert(
+        pages_id,
+        Object::Dictionary(dictionary! {
+            "Type" => "Pages", "Count" => page_count as i64, "Kids" => kids,
+        }),
+    );
+
+    // --- AcroForm: duplicate `name` field plus one unique field per variant.
+    let name_field_id = doc.new_object_id();
+    if variant == 1 {
+        let widget_id = doc.add_object(dictionary! {
+            "Type" => "Annot", "Subtype" => "Widget", "Parent" => name_field_id,
+            "Rect" => vec![50.into(), 700.into(), 250.into(), 720.into()],
+            "DA" => Object::string_literal("/Helv 12 Tf 0 g"),
+        });
+        doc.objects.insert(
+            name_field_id,
+            Object::Dictionary(dictionary! {
+                "FT" => "Tx",
+                "T" => Object::string_literal("name"),
+                "V" => Object::string_literal("Alice"),
+                "Kids" => vec![Object::Reference(widget_id)],
+            }),
+        );
+        doc.get_object_mut(page_ids[0])
+            .unwrap()
+            .as_dict_mut()
+            .unwrap()
+            .set("Annots", vec![Object::Reference(widget_id)]);
+    } else {
+        doc.objects.insert(
+            name_field_id,
+            Object::Dictionary(dictionary! {
+                "Type" => "Annot", "Subtype" => "Widget",
+                "FT" => "Tx",
+                "T" => Object::string_literal("name"),
+                "V" => Object::string_literal("Bob"),
+                "Rect" => vec![50.into(), 700.into(), 250.into(), 720.into()],
+                "DA" => Object::string_literal("/Helv 12 Tf 0 g"),
+            }),
+        );
+        doc.get_object_mut(page_ids[0])
+            .unwrap()
+            .as_dict_mut()
+            .unwrap()
+            .set("Annots", vec![Object::Reference(name_field_id)]);
+    }
+    let unique_field_id = doc.add_object(dictionary! {
+        "FT" => "Tx",
+        "T" => Object::string_literal(format!("unique_{variant}")),
+        "V" => Object::string_literal(format!("value-{variant}")),
+    });
+    let acro_id = doc.add_object(dictionary! {
+        "Fields" => vec![
+            Object::Reference(name_field_id),
+            Object::Reference(unique_field_id),
+        ],
+        "NeedAppearances" => variant == 2,
+        "SigFlags" => variant as i64,
+        "DA" => Object::string_literal("/Helv 0 Tf 0 g"),
+        "DR" => dictionary! { "Font" => dictionary! { "Helv" => font_id } },
+    });
+
+    // --- Outlines.
+    let outlines_id = doc.new_object_id();
+    let (first_id, last_id, outline_count) = if variant == 1 {
+        let child_id = doc.new_object_id();
+        let item2_id = doc.new_object_id();
+        let item1_id = doc.add_object(dictionary! {
+            "Title" => Object::string_literal("A1"),
+            "Parent" => outlines_id,
+            "Dest" => vec![Object::Reference(page_ids[0]), Object::Name(b"Fit".to_vec())],
+            "First" => child_id, "Last" => child_id, "Count" => 1,
+            "Next" => item2_id,
+        });
+        doc.objects.insert(
+            child_id,
+            Object::Dictionary(dictionary! {
+                "Title" => Object::string_literal("A1.1"),
+                "Parent" => item1_id,
+                "Dest" => Object::string_literal("chap"),
+            }),
+        );
+        doc.objects.insert(
+            item2_id,
+            Object::Dictionary(dictionary! {
+                "Title" => Object::string_literal("A2"),
+                "Parent" => outlines_id,
+                "Prev" => item1_id,
+                // GoTo action with an integer (0-based) page destination.
+                "A" => dictionary! {
+                    "S" => "GoTo",
+                    "D" => vec![Object::Integer(1), Object::Name(b"Fit".to_vec())],
+                },
+            }),
+        );
+        (item1_id, item2_id, 3)
+    } else {
+        let item2_id = doc.new_object_id();
+        let item3_id = doc.new_object_id();
+        let item1_id = doc.add_object(dictionary! {
+            "Title" => Object::string_literal("B1"),
+            "Parent" => outlines_id,
+            "Dest" => vec![Object::Reference(page_ids[1]), Object::Name(b"Fit".to_vec())],
+            "Next" => item2_id,
+        });
+        doc.objects.insert(
+            item2_id,
+            Object::Dictionary(dictionary! {
+                "Title" => Object::string_literal("B2"),
+                "Parent" => outlines_id,
+                "Prev" => item1_id,
+                "Dest" => Object::string_literal("chap"),
+                "Next" => item3_id,
+            }),
+        );
+        doc.objects.insert(
+            item3_id,
+            Object::Dictionary(dictionary! {
+                "Title" => Object::string_literal("B3"),
+                "Parent" => outlines_id,
+                "Prev" => item2_id,
+                // Integer (0-based) page destination: first page of this file.
+                "Dest" => vec![Object::Integer(0), Object::Name(b"Fit".to_vec())],
+            }),
+        );
+        (item1_id, item3_id, 3)
+    };
+    doc.objects.insert(
+        outlines_id,
+        Object::Dictionary(dictionary! {
+            "Type" => "Outlines",
+            "First" => first_id, "Last" => last_id, "Count" => outline_count,
+        }),
+    );
+
+    // --- Named destination "chap" (legacy /Dests vs /Names name tree).
+    let dest_target = if variant == 1 {
+        page_ids[1]
+    } else {
+        page_ids[2]
+    };
+    let dest_value = Object::Array(vec![
+        Object::Reference(dest_target),
+        Object::Name(b"Fit".to_vec()),
+    ]);
+
+    // --- Metadata: /Info plus XMP stream.
+    let title = if variant == 1 {
+        "First Doc"
+    } else {
+        "Second Doc"
+    };
+    let info_id = doc.add_object(dictionary! {
+        "Title" => Object::string_literal(title),
+        "Author" => Object::string_literal(format!("Author {variant}")),
+    });
+    let xmp = format!("<x:xmpmeta><rdf:Description dc:title=\"{title} XMP\"/></x:xmpmeta>");
+    let metadata_id = doc.add_object(Stream::new(
+        dictionary! { "Type" => "Metadata", "Subtype" => "XML" },
+        xmp.into_bytes(),
+    ));
+
+    let mut catalog = dictionary! {
+        "Type" => "Catalog",
+        "Pages" => pages_id,
+        "Outlines" => outlines_id,
+        "AcroForm" => acro_id,
+        "Metadata" => metadata_id,
+        "PageMode" => "UseOutlines",
+        "Lang" => Object::string_literal("en"),
+    };
+    if variant == 1 {
+        let mut dests = lopdf::Dictionary::new();
+        dests.set("chap", dest_value);
+        catalog.set("Dests", Object::Dictionary(dests));
+    } else {
+        catalog.set(
+            "Names",
+            dictionary! {
+                "Dests" => dictionary! {
+                    "Names" => vec![Object::string_literal("chap"), dest_value],
+                },
+            },
+        );
+    }
+    let catalog_id = doc.add_object(catalog);
+    doc.trailer.set("Root", catalog_id);
+    doc.trailer.set("Info", info_id);
+
+    let mut file = std::fs::File::create(path).unwrap();
+    doc.save_to(&mut file).unwrap();
+}
+
+#[test]
+fn merge_preserves_outlines_forms_and_metadata() {
+    let dir = temp_dir("merge_structure");
+    let a = dir.join("a.pdf");
+    let b = dir.join("b.pdf");
+    build_structured_pdf(&a, 1, 2);
+    build_structured_pdf(&b, 2, 3);
+
+    let merged = dir.join("merged.pdf");
+    assert_eq!(merge_pdfs(&[a, b], &merged).unwrap(), 5);
+
+    // Bookmarks from both files, in order, destinations shifted by the
+    // 2 pages of the first file (reference, named and integer dests alike).
+    let bookmarks = list_bookmarks(&merged).unwrap();
+    let summary: Vec<(&str, Option<u32>, u32)> = bookmarks
+        .iter()
+        .map(|bm| (bm.title.as_str(), bm.page_number, bm.depth))
+        .collect();
+    assert_eq!(
+        summary,
+        vec![
+            ("A1", Some(1), 0),
+            ("A1.1", Some(2), 1),
+            ("A2", Some(2), 0),
+            ("B1", Some(4), 0),
+            ("B2", Some(5), 0),
+            ("B3", Some(3), 0),
+        ]
+    );
+
+    // Form fields from both files; the duplicate `name` is renamed, values kept.
+    let fields = list_form_fields(&merged).unwrap();
+    let summary: Vec<(&str, &str)> = fields
+        .iter()
+        .map(|f| (f.name.as_str(), f.value.as_str()))
+        .collect();
+    assert_eq!(
+        summary,
+        vec![
+            ("name", "Alice"),
+            ("unique_1", "value-1"),
+            ("name (2)", "Bob"),
+            ("unique_2", "value-2"),
+        ]
+    );
+
+    // Metadata comes from the first document.
+    let meta = inspect_pdf(&merged).unwrap();
+    assert_eq!(meta.title.as_deref(), Some("First Doc"));
+    assert_eq!(meta.author.as_deref(), Some("Author 1"));
+
+    // Structural details a viewer relies on.
+    let doc = lopdf::Document::load(&merged).unwrap();
+    let root_id = doc.trailer.get(b"Root").unwrap().as_reference().unwrap();
+    let catalog = doc.get_object(root_id).unwrap().as_dict().unwrap().clone();
+    assert_eq!(
+        catalog.get(b"PageMode").unwrap().as_name().unwrap(),
+        b"UseOutlines"
+    );
+
+    // XMP stream carried over from the first document.
+    let metadata_id = catalog.get(b"Metadata").unwrap().as_reference().unwrap();
+    let xmp = doc
+        .get_object(metadata_id)
+        .unwrap()
+        .as_stream()
+        .unwrap()
+        .decompressed_content()
+        .unwrap();
+    assert!(
+        String::from_utf8_lossy(&xmp).contains("First Doc XMP"),
+        "xmp: {}",
+        String::from_utf8_lossy(&xmp)
+    );
+
+    // Outline root: count covers both trees and the spliced top-level chain
+    // is linked both ways with the new root as parent.
+    let outlines_id = catalog.get(b"Outlines").unwrap().as_reference().unwrap();
+    let outlines = doc.get_object(outlines_id).unwrap().as_dict().unwrap();
+    assert_eq!(outlines.get(b"Count").unwrap().as_i64().unwrap(), 6);
+    let mut chain = Vec::new();
+    let mut current = outlines.get(b"First").unwrap().as_reference().ok();
+    while let Some(id) = current {
+        let item = doc.get_object(id).unwrap().as_dict().unwrap();
+        assert_eq!(
+            item.get(b"Parent").unwrap().as_reference().unwrap(),
+            outlines_id
+        );
+        chain.push(id);
+        current = item.get(b"Next").ok().and_then(|o| o.as_reference().ok());
+    }
+    assert_eq!(chain.len(), 5, "top-level outline items");
+    assert_eq!(
+        outlines.get(b"Last").unwrap().as_reference().unwrap(),
+        *chain.last().unwrap()
+    );
+    for pair in chain.windows(2) {
+        let next_item = doc.get_object(pair[1]).unwrap().as_dict().unwrap();
+        assert_eq!(
+            next_item.get(b"Prev").unwrap().as_reference().unwrap(),
+            pair[0]
+        );
+    }
+
+    // Named destinations: first file keeps `chap`, the colliding second one
+    // is renamed and both point at the right merged pages.
+    let pages = doc.get_pages();
+    let page_number_of = |dest: &lopdf::Object| {
+        let arr = dest.as_array().unwrap();
+        let page_id = arr[0].as_reference().unwrap();
+        pages
+            .iter()
+            .find(|(_, id)| **id == page_id)
+            .map(|(num, _)| *num)
+            .unwrap()
+    };
+    let dests = catalog.get(b"Dests").unwrap().as_dict().unwrap();
+    assert_eq!(page_number_of(dests.get(b"chap").unwrap()), 2);
+    assert_eq!(page_number_of(dests.get(b"chap-2").unwrap()), 5);
+
+    // AcroForm: flags combined, both /DR fonts present (the second renamed),
+    // and the renamed field's /DA points at its renamed font resource.
+    let acro_id = catalog.get(b"AcroForm").unwrap().as_reference().unwrap();
+    let acro = doc.get_object(acro_id).unwrap().as_dict().unwrap();
+    assert!(acro.get(b"NeedAppearances").unwrap().as_bool().unwrap());
+    assert_eq!(acro.get(b"SigFlags").unwrap().as_i64().unwrap(), 3);
+    let dr_fonts = acro
+        .get(b"DR")
+        .unwrap()
+        .as_dict()
+        .unwrap()
+        .get(b"Font")
+        .unwrap()
+        .as_dict()
+        .unwrap();
+    assert!(dr_fonts.has(b"Helv"));
+    assert!(dr_fonts.has(b"Helv-2"));
+    let field_refs = acro.get(b"Fields").unwrap().as_array().unwrap();
+    let renamed = field_refs
+        .iter()
+        .filter_map(|f| f.as_reference().ok())
+        .filter_map(|id| doc.get_object(id).ok().and_then(|o| o.as_dict().ok()))
+        .find(|d| {
+            d.get(b"T")
+                .ok()
+                .and_then(|t| t.as_str().ok())
+                .is_some_and(|t| t == b"name (2)")
+        })
+        .expect("renamed duplicate field");
+    let da = renamed.get(b"DA").unwrap().as_str().unwrap();
+    assert!(
+        String::from_utf8_lossy(da).contains("/Helv-2"),
+        "DA: {}",
+        String::from_utf8_lossy(da)
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn merge_preserves_structure_from_later_and_single_inputs() {
+    let dir = temp_dir("merge_structure_later");
+    let plain = dir.join("plain.pdf");
+    create_sample_pdf(&plain, 1).unwrap();
+    let structured = dir.join("structured.pdf");
+    build_structured_pdf(&structured, 2, 3);
+
+    // Structure that only exists in the second input still survives, with
+    // destinations shifted by the plain first file's single page. The first
+    // file's metadata wins.
+    let merged = dir.join("merged.pdf");
+    assert_eq!(
+        merge_pdfs(&[plain, structured.clone()], &merged).unwrap(),
+        4
+    );
+    let bookmarks = list_bookmarks(&merged).unwrap();
+    let summary: Vec<(&str, Option<u32>)> = bookmarks
+        .iter()
+        .map(|bm| (bm.title.as_str(), bm.page_number))
+        .collect();
+    assert_eq!(
+        summary,
+        vec![("B1", Some(3)), ("B2", Some(4)), ("B3", Some(2))]
+    );
+    let fields = list_form_fields(&merged).unwrap();
+    let names: Vec<&str> = fields.iter().map(|f| f.name.as_str()).collect();
+    assert_eq!(names, vec!["name", "unique_2"]);
+    assert_eq!(
+        inspect_pdf(&merged).unwrap().title.as_deref(),
+        Some("Paperbat Sample Document")
+    );
+
+    // Merging a single structured file keeps everything as it was.
+    let single = dir.join("single.pdf");
+    assert_eq!(merge_pdfs(&[structured], &single).unwrap(), 3);
+    assert_eq!(list_bookmarks(&single).unwrap().len(), 3);
+    assert_eq!(list_form_fields(&single).unwrap().len(), 2);
+    assert_eq!(
+        inspect_pdf(&single).unwrap().title.as_deref(),
+        Some("Second Doc")
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
