@@ -11,9 +11,11 @@ use pdf_core::{
     export_to_docx, export_to_html, export_to_markdown, extract_signature_image, extract_text,
     fill_form_fields, images_to_pdf, insert_blank_page, insert_file_pages_after,
     insert_image_on_page, inspect_pdf, inspect_signatures, list_bookmarks, list_form_fields,
-    merge_pdfs, ocr_pdf_with_options, ocr_status, parse_page_ranges, preflight_audit, protect_pdf,
+    merge_pdfs, ocr_pdf_with_options, ocr_status_with_models_dir, parse_page_ranges,
+    preflight_audit, protect_pdf,
     rotate_pages, sanitize_metadata, search_text, sign_pdf_with_certificate, split_pdf,
-    stamp_signature_png_pages, summarize_pdf, unlock_pdf, write_identity_file,
+    split_pdf_by_bookmarks, stamp_signature_png_pages, summarize_pdf, unlock_pdf,
+    write_identity_file,
 };
 use pdf_core::{DETECTION_MODEL_FILE, OCRS_MODELS_URL, OcrRunOptions, RECOGNITION_MODEL_FILE};
 use std::collections::HashMap;
@@ -97,6 +99,15 @@ enum Commands {
         input: PathBuf,
         #[arg(long, default_value_t = 1)]
         pages_per_chunk: u32,
+        #[arg(short, long)]
+        output_dir: PathBuf,
+    },
+    /// Split a PDF into chapter/section files using its bookmarks (outlines)
+    SplitBookmarks {
+        input: PathBuf,
+        /// Maximum outline depth to split on (0 = top-level chapters only)
+        #[arg(long, default_value_t = 0)]
+        max_depth: u32,
         #[arg(short, long)]
         output_dir: PathBuf,
     },
@@ -355,15 +366,18 @@ enum Commands {
     },
     /// Run offline OCR (ocrs pure-Rust, Tesseract, or native Windows OCR) and optionally write a searchable PDF
     Ocr {
-        input: PathBuf,
+        /// Input PDF (not required with --status)
+        input: Option<PathBuf>,
         #[arg(short, long)]
         output: Option<PathBuf>,
         #[arg(long)]
         pages: Option<String>,
+        /// OCR language code (see `ocr --status` for the installed codes)
         #[arg(long, default_value = "auto")]
         lang: String,
         #[arg(long, default_value_t = 220)]
         dpi: u32,
+        /// OCR engine: auto, ocrs, tesseract, or windows (see `ocr --status`)
         #[arg(long, default_value = "auto")]
         engine: String,
         /// Also process pages that already contain extractable text
@@ -374,6 +388,7 @@ enum Commands {
         models: Option<PathBuf>,
         #[arg(long)]
         json: bool,
+        /// List installed OCR engines and their languages, then exit
         #[arg(long)]
         status: bool,
     },
@@ -554,6 +569,27 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 parts.len(),
                 output_dir.display()
             );
+        }
+        Commands::SplitBookmarks {
+            input,
+            max_depth,
+            output_dir,
+        } => {
+            let parts = split_pdf_by_bookmarks(&input, max_depth, &output_dir)?;
+            println!(
+                "Split into {} bookmark section(s) in {}",
+                parts.len(),
+                output_dir.display()
+            );
+            for part in parts {
+                println!(
+                    "  p.{}-{}  {} -> {}",
+                    part.start_page,
+                    part.end_page,
+                    part.title,
+                    part.path.display()
+                );
+            }
         }
         Commands::Rotate {
             input,
@@ -1099,24 +1135,35 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             status,
         } => {
             if status {
-                let st = ocr_status();
+                let st = ocr_status_with_models_dir(models.as_deref());
                 if json {
                     println!("{}", serde_json::to_string_pretty(&st)?);
+                } else if st.engine_languages.is_empty() {
+                    println!(
+                        "No offline OCR engine found. Install tesseract-ocr with language data, or provide ocrs models via --models / PAPERBAT_OCR_MODELS."
+                    );
                 } else {
                     println!(
-                        "OCR available: {} | default: {} | engines: {:?} | languages: {}",
-                        st.available,
-                        if st.default_engine.is_empty() {
-                            "none"
-                        } else {
-                            &st.default_engine
-                        },
-                        st.engines,
-                        st.languages.join(", ")
+                        "OCR available: {} | default: {}",
+                        st.available, st.default_engine
                     );
+                    for group in &st.engine_languages {
+                        let langs = if group.languages.is_empty() {
+                            "(no language data installed)".to_string()
+                        } else {
+                            group.languages.join(", ")
+                        };
+                        println!("{}: {langs}", group.engine);
+                    }
                 }
                 return Ok(());
             }
+            let Some(input) = input else {
+                return Err(
+                    "ocr requires an input PDF (or use --status to list installed engines)"
+                        .into(),
+                );
+            };
             if engine.eq_ignore_ascii_case("ocrs") {
                 let dir = pdf_core::resolve_ocrs_models_dir(models.as_deref());
                 let missing = dir.as_ref().is_none_or(|d| {

@@ -1087,3 +1087,44 @@ fn kerning_line_merge_exact_widths_and_unified_edit_replace() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn ocr_language_validation_uses_installed_languages() {
+    use pdf_core::{
+        OcrStatus, ocr_engine_supports_language, parse_tesseract_langs, parse_windows_ocr_langs,
+        resolve_tesseract_language,
+    };
+
+    // Engine listings parse into installed codes, header/duplicates dropped,
+    // `osd` kept as Tesseract reports it.
+    let tess = parse_tesseract_langs(
+        "List of available languages in \"/usr/share/tesseract-ocr/5/tessdata/\":\nara\neng\nosd\neng\n",
+    );
+    assert_eq!(tess, vec!["ara", "eng", "osd"]);
+    let win = parse_windows_ocr_langs("en-US\r\nar-SA\n\nen-US\n");
+    assert_eq!(win, vec!["en-US", "ar-SA"]);
+
+    // Early validation: installed codes (any spelling) pass, others fail
+    // before an engine ever runs.
+    assert!(ocr_engine_supports_language("tesseract", &tess, "ar-EG+en"));
+    assert!(ocr_engine_supports_language("tesseract", &tess, "auto"));
+    assert!(!ocr_engine_supports_language("tesseract", &tess, "fra"));
+    assert!(ocr_engine_supports_language("windows", &win, "ara"));
+    assert!(!ocr_engine_supports_language("windows", &win, "ara+eng"));
+    assert!(ocr_engine_supports_language("ocrs", &["eng".into()], "fra"));
+    assert!(!ocr_engine_supports_language("ocrs", &["eng".into()], "ara"));
+
+    // Tesseract `auto` without `eng` resolves to the first installed
+    // recognition language instead of failing on missing `eng` data.
+    assert_eq!(
+        resolve_tesseract_language(&["ara".into(), "osd".into()], "auto"),
+        "ara"
+    );
+
+    // Status JSON from before `engine_languages` still deserializes.
+    let old: OcrStatus = serde_json::from_str(
+        r#"{"available":true,"engines":["tesseract"],"default_engine":"tesseract","languages":["eng"]}"#,
+    )
+    .unwrap();
+    assert!(old.engine_languages.is_empty());
+}
