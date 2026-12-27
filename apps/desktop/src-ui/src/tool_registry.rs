@@ -99,7 +99,7 @@ pub fn load_home_prefs() -> HomePrefs {
             ) {
                 p.default_zoom_mode = "fit_width".to_string();
             }
-            if !matches!(p.default_print_dpi, 200 | 300) {
+            if !matches!(p.default_print_dpi, 200 | 300 | 400 | 600) {
                 p.default_print_dpi = 200;
             }
             if !matches!(p.default_print_margin_mm, 0 | 6 | 12) {
@@ -155,6 +155,11 @@ pub fn is_default_pinned(ids: &[String]) -> bool {
 
 pub fn find_tool(id: &str) -> Option<ToolDef> {
     all_tools_flat().find(|t| t.id == id)
+}
+
+/// Total number of tools in the registry, so counts shown in the UI cannot drift.
+pub fn tool_count() -> usize {
+    all_tools_flat().count()
 }
 
 pub fn all_tools_flat() -> impl Iterator<Item = ToolDef> {
@@ -301,11 +306,11 @@ pub const ALL_TOOLS_CATEGORIES: &[ToolCategory] = &[
             ToolDef {
                 id: "create_template",
                 label: "Create from Template",
-                description: "Generate Invoice, Resume, Meeting Notes, Event Flyer, Proposal, Letter, Syllabus, or Weekly Planner PDFs.",
+                description: "Generate Invoice, Resume, Meeting Notes, Event Flyer, Cover Letter, Proposal, Mutual NDA, or Certificate PDFs.",
                 color: "#ec4899",
                 keywords: &[
-                    "template", "invoice", "resume", "flyer", "meeting", "proposal", "letter",
-                    "syllabus", "planner",
+                    "template", "invoice", "resume", "flyer", "meeting", "proposal",
+                    "cover letter", "nda", "contract", "certificate",
                 ],
                 icon: IC_GRID,
             },

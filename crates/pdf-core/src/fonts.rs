@@ -1220,6 +1220,51 @@ fn arabic_forms(ch: char) -> Option<ArabicForms> {
             Some('\u{FBFF}'),
         ),
         '\u{06D2}' => (Right, '\u{FBAE}', '\u{FBAF}', None, None),
+        // Additional Persian / Kurdish / Urdu letters
+        '\u{0671}' => (Right, '\u{FB50}', '\u{FB51}', None, None),
+        '\u{0679}' => (
+            Dual,
+            '\u{FB66}',
+            '\u{FB67}',
+            Some('\u{FB68}'),
+            Some('\u{FB69}'),
+        ),
+        '\u{06A4}' => (
+            Dual,
+            '\u{FB6A}',
+            '\u{FB6B}',
+            Some('\u{FB6C}'),
+            Some('\u{FB6D}'),
+        ),
+        '\u{0688}' => (Right, '\u{FB88}', '\u{FB89}', None, None),
+        '\u{0691}' => (Right, '\u{FB8C}', '\u{FB8D}', None, None),
+        '\u{0695}' => (Right, '\u{0695}', '\u{0695}', None, None),
+        '\u{06B5}' => (
+            Dual,
+            '\u{06B5}',
+            '\u{06B5}',
+            Some('\u{06B5}'),
+            Some('\u{06B5}'),
+        ),
+        '\u{06BA}' => (Right, '\u{FB9E}', '\u{FB9F}', None, None),
+        '\u{06BE}' => (
+            Dual,
+            '\u{FBAA}',
+            '\u{FBAB}',
+            Some('\u{FBAC}'),
+            Some('\u{FBAD}'),
+        ),
+        '\u{06C6}' => (Right, '\u{FBD9}', '\u{FBDA}', None, None),
+        '\u{06CB}' => (Right, '\u{FBDE}', '\u{FBDF}', None, None),
+        '\u{06CE}' => (
+            Dual,
+            '\u{06CE}',
+            '\u{06CE}',
+            Some('\u{06CE}'),
+            Some('\u{06CE}'),
+        ),
+        '\u{06D3}' => (Right, '\u{FBB0}', '\u{FBB1}', None, None),
+        '\u{06D5}' => (Right, '\u{06D5}', '\u{06D5}', None, None),
         _ => return None,
     };
     Some(ArabicForms {
@@ -1256,10 +1301,6 @@ fn is_rtl_strong(ch: char) -> bool {
     )
 }
 
-fn is_digit_char(ch: char) -> bool {
-    ch.is_ascii_digit() || matches!(ch, '\u{0660}'..='\u{0669}' | '\u{06F0}'..='\u{06F9}')
-}
-
 fn is_ltr_strong(ch: char) -> bool {
     ch.is_alphabetic() && !is_rtl_strong(ch)
 }
@@ -1274,8 +1315,17 @@ fn mirror_rtl_bracket(ch: char) -> char {
         '}' => '{',
         '<' => '>',
         '>' => '<',
+        '«' => '»',
+        '»' => '«',
         other => other,
     }
+}
+
+fn is_invisible_bidi_format(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{200C}' | '\u{200D}' | '\u{200E}' | '\u{200F}' | '\u{2066}'..='\u{2069}'
+    )
 }
 
 fn lam_alef_ligature(next: char, join_prev: bool) -> Option<char> {
@@ -1292,20 +1342,13 @@ fn lam_alef_ligature(next: char, join_prev: bool) -> Option<char> {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum RunDir {
-    Rtl,
-    Ltr,
-    Num,
-}
-
 #[derive(Clone)]
 struct LogicalGlyph {
     shaped: char,
     fallback: char,
     logical: String,
     cluster: usize,
-    dir: RunDir,
+    bidi_level: u8,
     is_mark: bool,
 }
 
@@ -1324,100 +1367,92 @@ fn shape_unicode_line(line: &str) -> (Vec<LogicalGlyph>, bool) {
         })
         .unwrap_or(false);
 
-    // Resolve directional class for each character (digits stay LTR inside RTL runs).
-    let mut dirs = vec![if base_rtl { RunDir::Rtl } else { RunDir::Ltr }; chars.len()];
-    for (i, &ch) in chars.iter().enumerate() {
-        dirs[i] = if is_arabic_combining_mark(ch) {
-            if i > 0 {
-                dirs[i - 1]
-            } else if base_rtl {
-                RunDir::Rtl
-            } else {
-                RunDir::Ltr
-            }
-        } else if is_digit_char(ch) {
-            RunDir::Num
-        } else if is_rtl_strong(ch) {
-            RunDir::Rtl
-        } else if is_ltr_strong(ch) {
-            RunDir::Ltr
+    let bidi_info = unicode_bidi::BidiInfo::new(
+        line,
+        Some(if base_rtl {
+            unicode_bidi::Level::rtl()
         } else {
-            // Inherit neighboring strong direction for neutrals/punctuation.
-            let prev = (0..i).rev().find_map(|j| {
-                let c = chars[j];
-                if is_rtl_strong(c) {
-                    Some(RunDir::Rtl)
-                } else if is_ltr_strong(c) {
-                    Some(RunDir::Ltr)
-                } else {
-                    None
-                }
-            });
-            let next = ((i + 1)..chars.len()).find_map(|j| {
-                let c = chars[j];
-                if is_rtl_strong(c) {
-                    Some(RunDir::Rtl)
-                } else if is_ltr_strong(c) {
-                    Some(RunDir::Ltr)
-                } else {
-                    None
-                }
-            });
-            match (prev, next) {
-                (Some(p), Some(n)) if p == n => p,
-                _ if base_rtl => RunDir::Rtl,
-                _ => RunDir::Ltr,
-            }
-        };
+            unicode_bidi::Level::ltr()
+        }),
+    );
+    let mut byte_offsets = Vec::with_capacity(chars.len());
+    let mut byte_pos = 0usize;
+    for &ch in &chars {
+        byte_offsets.push(byte_pos);
+        byte_pos += ch.len_utf8();
     }
-
-    // Group decimal separators strictly between digits into the Num run.
-    for i in 1..chars.len().saturating_sub(1) {
-        if matches!(chars[i], '.' | ',' | ':' | '/' | '\u{066B}' | '\u{066C}')
-            && dirs[i - 1] == RunDir::Num
-            && dirs[i + 1] == RunDir::Num
-        {
-            dirs[i] = RunDir::Num;
-        }
-    }
+    let level_at = |idx: usize| -> u8 {
+        byte_offsets
+            .get(idx)
+            .and_then(|&b| bidi_info.levels.get(b))
+            .map(|l| l.number())
+            .unwrap_or(u8::from(base_rtl))
+    };
 
     let prev_base_join_next = |idx: usize| -> bool {
         let mut j = idx;
         while j > 0 {
             j -= 1;
-            if is_arabic_combining_mark(chars[j]) {
+            let c = chars[j];
+            if is_arabic_combining_mark(c) {
                 continue;
             }
-            return arabic_forms(chars[j]).is_some_and(|f| matches!(f.join, ArabicJoin::Dual));
+            if c == '\u{200D}' {
+                return true;
+            }
+            if c == '\u{200C}' {
+                return false;
+            }
+            return arabic_forms(c).is_some_and(|f| matches!(f.join, ArabicJoin::Dual));
         }
         false
     };
     let next_base_join_prev = |idx: usize| -> bool {
         let mut j = idx + 1;
         while j < chars.len() {
-            if is_arabic_combining_mark(chars[j]) {
+            let c = chars[j];
+            if is_arabic_combining_mark(c) {
                 j += 1;
                 continue;
             }
-            return arabic_forms(chars[j])
+            if c == '\u{200D}' {
+                return true;
+            }
+            if c == '\u{200C}' {
+                return false;
+            }
+            return arabic_forms(c)
                 .is_some_and(|f| matches!(f.join, ArabicJoin::Right | ArabicJoin::Dual));
         }
         false
     };
 
-    let mut out = Vec::with_capacity(chars.len());
+    let mut out: Vec<LogicalGlyph> = Vec::with_capacity(chars.len());
     let mut i = 0usize;
     let mut cluster = 0usize;
     while i < chars.len() {
         let ch = chars[i];
-        let dir = dirs[i];
+        let bidi_level = level_at(i);
+        // Attach ZWNJ to the preceding glyph's /ToUnicode entry so no .notdef box is emitted
+        // while copy/paste preserves exact Persian ZWNJ words (e.g. "می‌شود", "کتاب‌ها").
+        if ch == '\u{200C}' {
+            if let Some(prev) = out.last_mut() {
+                prev.logical.push('\u{200C}');
+            }
+            i += 1;
+            continue;
+        }
+        if is_invisible_bidi_format(ch) {
+            i += 1;
+            continue;
+        }
         if is_arabic_combining_mark(ch) {
             out.push(LogicalGlyph {
                 shaped: ch,
                 fallback: ch,
                 logical: ch.to_string(),
                 cluster,
-                dir,
+                bidi_level,
                 is_mark: true,
             });
             i += 1;
@@ -1445,7 +1480,7 @@ fn shape_unicode_line(line: &str) -> (Vec<LogicalGlyph>, bool) {
                         fallback: lig,
                         logical,
                         cluster,
-                        dir,
+                        bidi_level,
                         is_mark: false,
                     });
                     i = look + 1;
@@ -1464,7 +1499,7 @@ fn shape_unicode_line(line: &str) -> (Vec<LogicalGlyph>, bool) {
                 (false, true) => forms.initial.unwrap_or(forms.isolated),
                 (false, false) => forms.isolated,
             }
-        } else if dir == RunDir::Rtl {
+        } else if bidi_level % 2 == 1 {
             mirror_rtl_bracket(ch)
         } else {
             ch
@@ -1475,7 +1510,7 @@ fn shape_unicode_line(line: &str) -> (Vec<LogicalGlyph>, bool) {
             fallback: ch,
             logical: ch.to_string(),
             cluster,
-            dir,
+            bidi_level,
             is_mark: false,
         });
         i += 1;
@@ -1486,14 +1521,19 @@ fn shape_unicode_line(line: &str) -> (Vec<LogicalGlyph>, bool) {
 }
 
 const UNICODE_FALLBACK_ORDER: &[&str] = &[
+    "Vazirmatn",
+    "IRANSans",
+    "B Nazanin",
+    "B Mitra",
+    "Tahoma",
     "Segoe UI",
     "Arial",
-    "Tahoma",
-    "Times New Roman",
-    "Calibri",
+    "Geeza Pro",
     "Noto Naskh Arabic",
     "Noto Sans Arabic",
     "Amiri",
+    "Times New Roman",
+    "Calibri",
     "DejaVu Sans",
     "FreeSans",
 ];
@@ -1571,17 +1611,16 @@ fn blank_unused_glyphs(raw: &[u8], used: &[u16]) -> Vec<u8> {
     blank().unwrap_or_else(|| raw.to_vec())
 }
 
-/// Embed an installed OS TrueType font as a Type0 `Identity-H` font with an explicit `/CIDToGIDMap`,
-/// `/W` widths table, and logical `/ToUnicode` CMap so Arabic/Unicode edits display connected
-/// glyphs visually while extracting back in exact logical order.
-pub(crate) fn embed_unicode_fallback_text(
+/// Build a subsetted Type0 `Identity-H` font object with `/CIDToGIDMap`, `/W` widths, and logical
+/// `/ToUnicode` CMap and return its `ObjectId` alongside shaped visual glyph layouts.
+pub(crate) fn build_unicode_fallback_font_obj(
     doc: &mut Document,
-    page_id: ObjectId,
     lines: &[&str],
     preferred_family: Option<&str>,
     bold: bool,
     italic: bool,
-) -> Result<UnicodeFontFallback> {
+    font_key: String,
+) -> Result<(ObjectId, UnicodeFontFallback)> {
     let shaped_lines: Vec<(Vec<LogicalGlyph>, bool)> =
         lines.iter().map(|l| shape_unicode_line(l)).collect();
 
@@ -1589,7 +1628,11 @@ pub(crate) fn embed_unicode_fallback_text(
         let mut set = std::collections::BTreeSet::new();
         for (gl, _) in &shaped_lines {
             for g in gl {
-                if !g.is_mark && g.fallback != '\r' && g.fallback != '\n' {
+                if !g.is_mark
+                    && g.fallback != '\r'
+                    && g.fallback != '\n'
+                    && !is_invisible_bidi_format(g.fallback)
+                {
                     set.insert(g.fallback);
                 }
             }
@@ -1707,7 +1750,7 @@ pub(crate) fn embed_unicode_fallback_text(
     let mut out_lines: Vec<Vec<ShapedGlyph>> = Vec::with_capacity(shaped_lines.len());
     let mut line_widths_1000: Vec<f32> = Vec::with_capacity(shaped_lines.len());
 
-    for (logical_glyphs, line_rtl) in &shaped_lines {
+    for (logical_glyphs, _) in &shaped_lines {
         // Resolve font glyph IDs and CIDs in logical order first.
         let mut resolved: Vec<(LogicalGlyph, u16, f32)> = Vec::with_capacity(logical_glyphs.len());
         for g in logical_glyphs {
@@ -1715,31 +1758,40 @@ pub(crate) fn embed_unicode_fallback_text(
             if gid == 0 {
                 gid = cmap_lookup_char(fmt4, fmt12, g.fallback);
             }
-            if gid == 0 && g.logical.len() > g.fallback.len_utf8() {
-                // If font lacks Lam-Alef ligature glyph, emit individual letters cleanly.
-                for sub_ch in g.logical.chars() {
-                    let sgid = cmap_lookup_char(fmt4, fmt12, sub_ch);
-                    let smark = is_arabic_combining_mark(sub_ch);
-                    let cid = assign_cid(sgid, &sub_ch.to_string(), smark);
-                    let adv = if smark {
-                        0.0
-                    } else {
-                        gid_width_1000(sgid) as f32
-                    };
-                    resolved.push((
-                        LogicalGlyph {
-                            shaped: sub_ch,
-                            fallback: sub_ch,
-                            logical: sub_ch.to_string(),
-                            cluster: g.cluster,
-                            dir: g.dir,
-                            is_mark: smark,
-                        },
-                        cid,
-                        adv,
-                    ));
+            if gid == 0 && g.logical.chars().any(|c| c != '\u{200C}') && g.logical.len() > g.fallback.len_utf8() {
+                let non_zwnj_count = g.logical.chars().filter(|&c| c != '\u{200C}').count();
+                if non_zwnj_count > 1 {
+                    // If font lacks Lam-Alef ligature glyph, emit individual letters cleanly.
+                    for sub_ch in g.logical.chars() {
+                        if sub_ch == '\u{200C}' {
+                            if let Some((prev_g, _, _)) = resolved.last_mut() {
+                                prev_g.logical.push('\u{200C}');
+                            }
+                            continue;
+                        }
+                        let sgid = cmap_lookup_char(fmt4, fmt12, sub_ch);
+                        let smark = is_arabic_combining_mark(sub_ch);
+                        let cid = assign_cid(sgid, &sub_ch.to_string(), smark);
+                        let adv = if smark {
+                            0.0
+                        } else {
+                            gid_width_1000(sgid) as f32
+                        };
+                        resolved.push((
+                            LogicalGlyph {
+                                shaped: sub_ch,
+                                fallback: sub_ch,
+                                logical: sub_ch.to_string(),
+                                cluster: g.cluster,
+                                bidi_level: g.bidi_level,
+                                is_mark: smark,
+                            },
+                            cid,
+                            adv,
+                        ));
+                    }
+                    continue;
                 }
-                continue;
             }
             let cid = assign_cid(gid, &g.logical, g.is_mark);
             let adv = if g.is_mark {
@@ -1750,35 +1802,45 @@ pub(crate) fn embed_unicode_fallback_text(
             resolved.push((g.clone(), cid, adv));
         }
 
-        // Partition into directional runs to compute exact visual x offsets.
-        let mut runs: Vec<(RunDir, Vec<usize>)> = Vec::new();
+        // Group each base glyph with its trailing combining marks into one visual cluster
+        // before applying UAX #9 L2 reordering so marks stay anchored to their base glyph.
+        let mut units: Vec<(u8, Vec<usize>)> = Vec::new();
         for (idx, (g, _, _)) in resolved.iter().enumerate() {
-            if let Some((last_dir, idxs)) = runs.last_mut()
-                && *last_dir == g.dir
+            if g.is_mark
+                && let Some((_, unit_idxs)) = units.last_mut()
             {
-                idxs.push(idx);
+                unit_idxs.push(idx);
             } else {
-                runs.push((g.dir, vec![idx]));
+                units.push((g.bidi_level, vec![idx]));
             }
         }
-        if *line_rtl {
-            runs.reverse();
+        if let Some(max_level) = units.iter().map(|(lvl, _)| *lvl).max() {
+            for threshold in (1..=max_level).rev() {
+                let mut i = 0;
+                while i < units.len() {
+                    if units[i].0 >= threshold {
+                        let start = i;
+                        while i < units.len() && units[i].0 >= threshold {
+                            i += 1;
+                        }
+                        units[start..i].reverse();
+                    } else {
+                        i += 1;
+                    }
+                }
+            }
         }
 
         let mut x_cursor = 0.0_f32;
         let mut placed: Vec<(usize, usize, ShapedGlyph)> = Vec::with_capacity(resolved.len());
-        for (run_dir, mut idxs) in runs {
-            if run_dir == RunDir::Rtl {
-                idxs.reverse();
-            }
-            let mut last_base_x = x_cursor;
-            for r_idx in idxs {
+        for (_, unit_idxs) in units {
+            let base_x = x_cursor;
+            for r_idx in unit_idxs {
                 let (ref g, cid, adv) = resolved[r_idx];
                 let x_off = if g.is_mark {
-                    last_base_x
+                    base_x
                 } else {
                     let pos = x_cursor;
-                    last_base_x = pos;
                     x_cursor += adv;
                     pos
                 };
@@ -1799,16 +1861,6 @@ pub(crate) fn embed_unicode_fallback_text(
         out_lines.push(placed.into_iter().map(|(_, _, sg)| sg).collect());
         line_widths_1000.push(x_cursor);
     }
-
-    let (mut resources, mut fonts) = get_page_resources_mut_copy(doc, page_id);
-    let mut seq = 1u32;
-    let key = loop {
-        let candidate = format!("PBUniFallback{seq}");
-        if fonts.get(candidate.as_bytes()).is_err() {
-            break candidate;
-        }
-        seq += 1;
-    };
 
     let mut font_enc = ZlibEncoder::new(Vec::new(), Compression::default());
     font_enc.write_all(&blank_unused_glyphs(&raw, &cid_to_gid))?;
@@ -1922,16 +1974,83 @@ pub(crate) fn embed_unicode_fallback_text(
         "ToUnicode" => Object::Reference(tounicode_id),
     });
 
+    Ok((
+        type0_id,
+        UnicodeFontFallback {
+            font_key,
+            font_family: classify_fallback_family(&entry.family).to_string(),
+            lines: out_lines,
+            line_widths_1000,
+        },
+    ))
+}
+
+/// Embed an installed OS TrueType font as a Type0 `Identity-H` font with an explicit `/CIDToGIDMap`,
+/// `/W` widths table, and logical `/ToUnicode` CMap so Arabic/Persian/Unicode edits display
+/// connected glyphs visually while extracting back in exact logical order.
+pub(crate) fn embed_unicode_fallback_text(
+    doc: &mut Document,
+    page_id: ObjectId,
+    lines: &[&str],
+    preferred_family: Option<&str>,
+    bold: bool,
+    italic: bool,
+) -> Result<UnicodeFontFallback> {
+    let (mut resources, mut fonts) = get_page_resources_mut_copy(doc, page_id);
+    let mut seq = 1u32;
+    let key = loop {
+        let candidate = format!("PBUniFallback{seq}");
+        if fonts.get(candidate.as_bytes()).is_err() {
+            break candidate;
+        }
+        seq += 1;
+    };
+    let (type0_id, fallback) =
+        build_unicode_fallback_font_obj(doc, lines, preferred_family, bold, italic, key.clone())?;
     fonts.set(key.as_bytes(), Object::Reference(type0_id));
     resources.set("Font", Object::Dictionary(fonts));
     if let Ok(pd) = doc.get_object_mut(page_id).and_then(Object::as_dict_mut) {
         pd.set("Resources", Object::Dictionary(resources));
     }
+    Ok(fallback)
+}
 
-    Ok(UnicodeFontFallback {
-        font_key: key,
-        font_family: classify_fallback_family(&entry.family).to_string(),
-        lines: out_lines,
-        line_widths_1000,
-    })
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shape_persian_zwnj_breaks_joining_and_preserves_tounicode() {
+        let (glyphs, base_rtl) = shape_unicode_line("می\u{200c}شود");
+        assert!(base_rtl);
+        // ZWNJ must not emit a separate glyph, and must be attached to 'ی'.
+        assert_eq!(glyphs.len(), 5, "expected 5 glyphs for می‌ شود");
+        assert_eq!(glyphs[1].logical, "ی\u{200c}");
+        // 'ی' before ZWNJ takes final form (FBFD), not medial (FBFF).
+        assert_eq!(glyphs[1].shaped, '\u{FBFD}');
+        // 'ش' after ZWNJ takes initial form (FEB7), not medial (FEB8).
+        assert_eq!(glyphs[2].shaped, '\u{FEB7}');
+    }
+
+    #[test]
+    fn shape_persian_guillemets_and_mixed_bidi() {
+        let (guil, base_rtl) = shape_unicode_line("«تهران»");
+        assert!(base_rtl);
+        assert_eq!(guil.first().map(|g| g.shaped), Some('»'));
+        assert_eq!(guil.last().map(|g| g.shaped), Some('«'));
+
+        let (mixed, base_rtl2) = shape_unicode_line("نسخه (2026) فارسی ۱۴۰۵");
+        assert!(base_rtl2);
+        assert!(mixed.iter().any(|g| g.fallback == '2' && g.bidi_level % 2 == 0));
+        assert!(mixed.iter().any(|g| g.fallback == 'ف' && g.bidi_level % 2 == 1));
+    }
+
+    #[test]
+    fn shape_kurdish_sorani_letters() {
+        let (glyphs, base_rtl) = shape_unicode_line("کوردی ڤۆە");
+        assert!(base_rtl);
+        assert_eq!(glyphs.iter().find(|g| g.fallback == 'ڤ').map(|g| g.shaped), Some('\u{FB6C}'));
+        assert_eq!(glyphs.iter().find(|g| g.fallback == 'ۆ').map(|g| g.shaped), Some('\u{FBDA}'));
+        assert_eq!(glyphs.iter().find(|g| g.fallback == 'ە').map(|g| g.shaped), Some('\u{06D5}'));
+    }
 }

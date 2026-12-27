@@ -8,7 +8,7 @@ use lopdf::{
     dictionary,
 };
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -290,32 +290,36 @@ fn walk_outline_node(
     }
 }
 
-/// List all bookmarks / outline items from a PDF's `/Outlines` tree with cycle protection.
-pub fn list_bookmarks(path: &Path) -> Result<Vec<BookmarkItem>> {
-    let doc = Document::load(path)?;
-    let pages = doc.get_pages();
-    let total_pages = pages.len() as u32;
-    let page_lookup: HashMap<ObjectId, u32> =
-        pages.into_iter().map(|(num, id)| (id, num)).collect();
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct BookmarkSplitFile {
+    pub title: String,
+    pub start_page: u32,
+    pub end_page: u32,
+    pub path: PathBuf,
+}
 
-    let Some(cat) = catalog_dict(&doc) else {
-        return Ok(Vec::new());
+fn list_bookmarks_from_doc(doc: &Document, total_pages: u32, pages: &BTreeMap<u32, ObjectId>) -> Vec<BookmarkItem> {
+    let page_lookup: HashMap<ObjectId, u32> =
+        pages.iter().map(|(&num, &id)| (id, num)).collect();
+
+    let Some(cat) = catalog_dict(doc) else {
+        return Vec::new();
     };
     let Ok(outlines_obj) = cat.get(b"Outlines") else {
-        return Ok(Vec::new());
+        return Vec::new();
     };
-    let Some(outlines_dict) = resolve_dict(&doc, outlines_obj) else {
-        return Ok(Vec::new());
+    let Some(outlines_dict) = resolve_dict(doc, outlines_obj) else {
+        return Vec::new();
     };
     let Ok(first_id) = outlines_dict.get(b"First").and_then(Object::as_reference) else {
-        return Ok(Vec::new());
+        return Vec::new();
     };
 
-    let named_dests = collect_named_dests(&doc);
+    let named_dests = collect_named_dests(doc);
     let mut visited = HashSet::new();
     let mut items = Vec::new();
     walk_outline_node(
-        &doc,
+        doc,
         first_id,
         0,
         &page_lookup,
@@ -324,7 +328,15 @@ pub fn list_bookmarks(path: &Path) -> Result<Vec<BookmarkItem>> {
         &mut visited,
         &mut items,
     );
-    Ok(items)
+    items
+}
+
+/// List all bookmarks / outline items from a PDF's `/Outlines` tree with cycle protection.
+pub fn list_bookmarks(path: &Path) -> Result<Vec<BookmarkItem>> {
+    let doc = crate::load::document(path)?;
+    let pages = doc.get_pages();
+    let total_pages = pages.len() as u32;
+    Ok(list_bookmarks_from_doc(&doc, total_pages, &pages))
 }
 
 #[derive(Debug, Clone)]
@@ -496,7 +508,7 @@ fn discover_form_fields(doc: &Document) -> Vec<DiscoveredField> {
 
 /// List all interactive `/AcroForm` fields in a PDF.
 pub fn list_form_fields(path: &Path) -> Result<Vec<FormFieldInfo>> {
-    let doc = Document::load(path)?;
+    let doc = crate::load::document(path)?;
     let discovered = discover_form_fields(&doc);
     Ok(discovered
         .into_iter()
@@ -552,6 +564,19 @@ fn wrap_field_lines(text: &str, max_width: f32, font_size: f32) -> Vec<String> {
     out
 }
 
+fn encode_pdf_text_string(s: &str) -> Object {
+    if s.is_ascii() {
+        lopdf::text_string(s)
+    } else {
+        let mut bytes = Vec::with_capacity(2 + s.len() * 2);
+        bytes.extend_from_slice(&[0xFE, 0xFF]);
+        for u in s.encode_utf16() {
+            bytes.extend_from_slice(&u.to_be_bytes());
+        }
+        Object::String(bytes, lopdf::StringFormat::Hexadecimal)
+    }
+}
+
 fn build_text_field_appearance(
     doc: &mut Document,
     widget_w: f32,
@@ -565,16 +590,8 @@ fn build_text_field_appearance(
         _ if multiline => (widget_h * 0.5).clamp(6.0, 10.0),
         _ => (widget_h * 0.62).clamp(7.0, 12.0),
     };
-    let font_dict = dictionary! {
-        "Type" => "Font",
-        "Subtype" => "Type1",
-        "BaseFont" => "Helvetica",
-        "Encoding" => "WinAnsiEncoding",
-    };
-    let font_id = doc.add_object(font_dict);
-    let resources = dictionary! {
-        "Font" => dictionary! { "Helv" => font_id },
-    };
+    let needs_unicode = crate::edit_in_place::encode_winansi_lines_strict(value).is_none()
+        || crate::rtl::has_rtl_chars(value);
 
     let mut ops = vec![
         Operation::new("q", vec![]),
@@ -586,27 +603,99 @@ fn build_text_field_appearance(
         Operation::new("n", vec![]),
         Operation::new("BT", vec![]),
         Operation::new("rg", vec![0.08.into(), 0.08.into(), 0.1.into()]),
-        Operation::new("Tf", vec![Object::Name(b"Helv".to_vec()), font_size.into()]),
     ];
 
-    if multiline {
+    let resources = if needs_unicode {
+        let lines: Vec<String> = if multiline {
+            wrap_field_lines(value, (widget_w - 4.0).max(10.0), font_size)
+        } else {
+            vec![value.replace(['\r', '\n'], " ")]
+        };
+        let line_refs: Vec<&str> = lines.iter().map(String::as_str).collect();
+        let fk = "PBUniField".to_string();
+        let (type0_id, fb) = crate::fonts::build_unicode_fallback_font_obj(
+            doc,
+            &line_refs,
+            None,
+            false,
+            false,
+            fk.clone(),
+        )?;
+        ops.push(Operation::new(
+            "Tf",
+            vec![Object::Name(fk.as_bytes().to_vec()), font_size.into()],
+        ));
         let leading = font_size * 1.22;
-        let lines = wrap_field_lines(value, (widget_w - 4.0).max(10.0), font_size);
-        let start_y = (widget_h - font_size - 2.0).max(2.0);
-        ops.push(Operation::new("TL", vec![leading.into()]));
-        ops.push(Operation::new("Td", vec![2.0.into(), start_y.into()]));
-        for (idx, line) in lines.iter().enumerate() {
-            if idx > 0 {
-                ops.push(Operation::new("T*", vec![]));
+        let start_y = if multiline {
+            (widget_h - font_size - 2.0).max(2.0)
+        } else {
+            ((widget_h - font_size * 0.72) * 0.5).max(1.5)
+        };
+        for (idx, glyphs) in fb.lines.iter().enumerate() {
+            let line_w = fb.line_widths_1000.get(idx).copied().unwrap_or(0.0) / 1000.0 * font_size;
+            let line_x = if crate::rtl::is_rtl_dominant(lines[idx].as_str()) {
+                (widget_w - line_w - 3.0).max(2.0)
+            } else {
+                2.0
+            };
+            let line_y = start_y - (idx as f32) * leading;
+            for sg in glyphs {
+                let gx = line_x + sg.x_offset_1000 / 1000.0 * font_size;
+                ops.push(Operation::new(
+                    "Tm",
+                    vec![
+                        1.0.into(),
+                        0.0.into(),
+                        0.0.into(),
+                        1.0.into(),
+                        gx.into(),
+                        line_y.into(),
+                    ],
+                ));
+                ops.push(Operation::new(
+                    "Tj",
+                    vec![Object::String(
+                        sg.cid.to_be_bytes().to_vec(),
+                        lopdf::StringFormat::Hexadecimal,
+                    )],
+                ));
             }
-            ops.push(Operation::new("Tj", vec![winansi(line)]));
+        }
+        dictionary! {
+            "Font" => dictionary! { fk => type0_id },
         }
     } else {
-        let clean = value.replace(['\r', '\n'], " ");
-        let y = ((widget_h - font_size * 0.72) * 0.5).max(1.5);
-        ops.push(Operation::new("Td", vec![2.0.into(), y.into()]));
-        ops.push(Operation::new("Tj", vec![winansi(clean)]));
-    }
+        let font_dict = dictionary! {
+            "Type" => "Font",
+            "Subtype" => "Type1",
+            "BaseFont" => "Helvetica",
+            "Encoding" => "WinAnsiEncoding",
+        };
+        let font_id = doc.add_object(font_dict);
+        ops.push(Operation::new("Tf", vec![Object::Name(b"Helv".to_vec()), font_size.into()]));
+
+        if multiline {
+            let leading = font_size * 1.22;
+            let lines = wrap_field_lines(value, (widget_w - 4.0).max(10.0), font_size);
+            let start_y = (widget_h - font_size - 2.0).max(2.0);
+            ops.push(Operation::new("TL", vec![leading.into()]));
+            ops.push(Operation::new("Td", vec![2.0.into(), start_y.into()]));
+            for (idx, line) in lines.iter().enumerate() {
+                if idx > 0 {
+                    ops.push(Operation::new("T*", vec![]));
+                }
+                ops.push(Operation::new("Tj", vec![winansi(line)]));
+            }
+        } else {
+            let clean = value.replace(['\r', '\n'], " ");
+            let y = ((widget_h - font_size * 0.72) * 0.5).max(1.5);
+            ops.push(Operation::new("Td", vec![2.0.into(), y.into()]));
+            ops.push(Operation::new("Tj", vec![winansi(clean)]));
+        }
+        dictionary! {
+            "Font" => dictionary! { "Helv" => font_id },
+        }
+    };
 
     ops.push(Operation::new("ET", vec![]));
     ops.push(Operation::new("Q", vec![]));
@@ -647,7 +736,7 @@ pub fn fill_form_fields(
     values: &HashMap<String, String>,
     output: &Path,
 ) -> Result<usize> {
-    let mut doc = Document::load(input)?;
+    let mut doc = crate::load::document(input)?;
     let discovered = discover_form_fields(&doc);
     let mut updated = 0usize;
 
@@ -719,7 +808,7 @@ pub fn fill_form_fields(
             let synthesize_ap = matches!(field.raw_ft.as_str(), "Tx" | "Ch") && !new_val.is_empty();
 
             if let Ok(dict) = doc.get_object_mut(field_id).and_then(Object::as_dict_mut) {
-                dict.set("V", lopdf::text_string(new_val));
+                dict.set("V", encode_pdf_text_string(new_val));
                 dict.remove(b"AP");
                 updated += 1;
             }
@@ -890,7 +979,7 @@ fn collect_image_draw_sizes_pt(doc: &Document, page_id: ObjectId) -> HashMap<Str
 /// document metadata, encryption, and page size consistency, returning a 0-100 quality score.
 pub fn preflight_audit(path: &Path) -> Result<PreflightReport> {
     let file_size_bytes = std::fs::metadata(path)?.len();
-    let doc = Document::load(path)?;
+    let doc = crate::load::document(path)?;
     let pdf_version = doc.version.clone();
     let encrypted = doc.is_encrypted();
     let pages = doc.get_pages();
@@ -1058,7 +1147,7 @@ pub fn preflight_audit(path: &Path) -> Result<PreflightReport> {
 /// Insert a clean A4 blank page after `after_page_1based` (or at the very beginning when `0`).
 /// Returns the new total page count.
 pub fn insert_blank_page(input: &Path, after_page_1based: u32, output: &Path) -> Result<u32> {
-    let mut doc = Document::load(input)?;
+    let mut doc = crate::load::document(input)?;
     let source_pages = doc.get_pages();
     let total = source_pages.len() as u32;
 
@@ -1129,7 +1218,7 @@ pub fn burst_pdf(input: &Path, pages_per_chunk: u32, output_dir: &Path) -> Resul
         ));
     }
 
-    let doc = Document::load(input)?;
+    let doc = crate::load::document(input)?;
     let total = doc.get_pages().len() as u32;
     if total == 0 {
         return Err(PdfError::InvalidInput("Input PDF has no pages".into()));
@@ -1167,6 +1256,155 @@ pub fn burst_pdf(input: &Path, pages_per_chunk: u32, output_dir: &Path) -> Resul
     Ok(outputs)
 }
 
+fn sanitize_bookmark_filename(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len().min(60));
+    let mut last_sep = false;
+    for ch in raw.chars() {
+        if ch.is_control() || matches!(ch, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') {
+            if !last_sep && !out.is_empty() {
+                out.push('_');
+                last_sep = true;
+            }
+            continue;
+        }
+        if ch.is_whitespace() || ch == '_' {
+            if !last_sep && !out.is_empty() {
+                out.push('_');
+                last_sep = true;
+            }
+            continue;
+        }
+        out.push(ch);
+        last_sep = false;
+    }
+    let trimmed = out.trim_matches(|c: char| c == '_' || c == '.' || c.is_whitespace());
+    let mut truncated: String = trimmed.chars().take(60).collect();
+    truncated = truncated
+        .trim_end_matches(|c: char| c == '_' || c == '.' || c.is_whitespace())
+        .to_string();
+    if truncated.is_empty() {
+        return "section".to_string();
+    }
+    let upper = truncated.to_ascii_uppercase();
+    let is_reserved = matches!(
+        upper.as_str(),
+        "CON"
+            | "PRN"
+            | "AUX"
+            | "NUL"
+            | "COM1"
+            | "COM2"
+            | "COM3"
+            | "COM4"
+            | "COM5"
+            | "COM6"
+            | "COM7"
+            | "COM8"
+            | "COM9"
+            | "LPT1"
+            | "LPT2"
+            | "LPT3"
+            | "LPT4"
+            | "LPT5"
+            | "LPT6"
+            | "LPT7"
+            | "LPT8"
+            | "LPT9"
+    );
+    if is_reserved {
+        format!("{truncated}_section")
+    } else {
+        truncated
+    }
+}
+
+/// Split a PDF into chapter/section files using its `/Outlines` bookmarks up to `max_depth`
+/// (0 = top-level chapters only). Pages before the first bookmark are saved as `00_Front_Matter.pdf`
+/// so no pages are dropped, and duplicate bookmarks targeting the same start page are collapsed.
+pub fn split_pdf_by_bookmarks(
+    input: &Path,
+    max_depth: u32,
+    output_dir: &Path,
+) -> Result<Vec<BookmarkSplitFile>> {
+    let doc = crate::load::document(input)?;
+    let pages = doc.get_pages();
+    let total = pages.len() as u32;
+    if total == 0 {
+        return Err(PdfError::InvalidInput("Input PDF has no pages".into()));
+    }
+
+    let raw_bookmarks = list_bookmarks_from_doc(&doc, total, &pages);
+    let mut starts: Vec<(u32, u32, usize, String)> = raw_bookmarks
+        .into_iter()
+        .enumerate()
+        .filter_map(|(idx, bm)| {
+            if bm.depth > max_depth {
+                return None;
+            }
+            let p = bm.page_number?;
+            if p == 0 || p > total {
+                return None;
+            }
+            Some((p, bm.depth, idx, bm.title))
+        })
+        .collect();
+
+    if starts.is_empty() {
+        return Err(PdfError::InvalidInput(
+            "This PDF has no bookmarks with page destinations at the selected depth.".into(),
+        ));
+    }
+
+    starts.sort_by_key(|(page, depth, idx, _)| (*page, *depth, *idx));
+    let mut deduped: Vec<(u32, String)> = Vec::new();
+    for (page, _, _, title) in starts {
+        if deduped.last().is_some_and(|(prev_p, _)| *prev_p == page) {
+            continue;
+        }
+        deduped.push((page, title));
+    }
+
+    std::fs::create_dir_all(output_dir)?;
+
+    let mut segments: Vec<(u32, u32, u32, String)> = Vec::new();
+    if let Some((first_page, _)) = deduped.first()
+        && *first_page > 1
+    {
+        segments.push((0, 1, first_page - 1, "Front Matter".to_string()));
+    }
+    for (idx, (start, title)) in deduped.iter().enumerate() {
+        let end = deduped
+            .get(idx + 1)
+            .map(|(next_start, _)| next_start.saturating_sub(1))
+            .unwrap_or(total);
+        if *start <= end {
+            segments.push(((idx + 1) as u32, *start, end, title.clone()));
+        }
+    }
+
+    let pad_width = if segments.len() >= 100 { 3 } else { 2 };
+    let mut outputs = Vec::with_capacity(segments.len());
+    for (num, start_page, end_page, title) in segments {
+        let spec = if start_page == end_page {
+            format!("{start_page}")
+        } else {
+            format!("{start_page}-{end_page}")
+        };
+        let safe = sanitize_bookmark_filename(&title);
+        let filename = format!("{num:0pad_width$}_{safe}.pdf");
+        let out_path = output_dir.join(filename);
+        split_pdf(input, &spec, &out_path)?;
+        outputs.push(BookmarkSplitFile {
+            title,
+            start_page,
+            end_page,
+            path: out_path,
+        });
+    }
+
+    Ok(outputs)
+}
+
 fn zlib_compress(data: &[u8]) -> Result<Vec<u8>> {
     let mut enc = ZlibEncoder::new(Vec::new(), Compression::default());
     enc.write_all(data)?;
@@ -1192,7 +1430,7 @@ pub fn insert_image_on_page(
     rect: NormalizedRect,
     output: &Path,
 ) -> Result<()> {
-    let mut doc = Document::load(input)?;
+    let mut doc = crate::load::document(input)?;
     let pages = doc.get_pages();
     let total = pages.len() as u32;
     let Some(&page_id) = pages.get(&page_1based) else {

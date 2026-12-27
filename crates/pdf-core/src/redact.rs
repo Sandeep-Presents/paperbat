@@ -728,7 +728,7 @@ pub fn add_redact_rect(
     rect: NormalizedRect,
     output: &Path,
 ) -> Result<()> {
-    let mut doc = Document::load(input)?;
+    let mut doc = crate::load::document(input)?;
     if doc.is_encrypted() {
         return Err(PdfError::InvalidInput(
             "Document is password-protected; unlock it before redacting".into(),

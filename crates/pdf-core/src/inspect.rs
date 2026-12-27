@@ -53,24 +53,8 @@ fn read_info_string(doc: &Document, info_dict: &lopdf::Dictionary, key: &[u8]) -
     }
 }
 
-fn lowercase_with_byte_map(s: &str) -> (String, Vec<usize>) {
-    let mut lower = String::with_capacity(s.len());
-    let mut map = Vec::with_capacity(s.len() + 1);
-    for (orig_idx, ch) in s.char_indices() {
-        for lc in ch.to_lowercase() {
-            let before = lower.len();
-            lower.push(lc);
-            for _ in before..lower.len() {
-                map.push(orig_idx);
-            }
-        }
-    }
-    map.push(s.len());
-    (lower, map)
-}
-
 pub fn requires_password(path: &Path) -> Result<bool> {
-    let doc = match Document::load(path) {
+    let doc = match crate::load::document(path) {
         Ok(d) => d,
         Err(lopdf::Error::InvalidPassword | lopdf::Error::Decryption(_)) => return Ok(true),
         Err(e) => return Err(PdfError::Lopdf(e)),
@@ -136,7 +120,7 @@ fn inspect_loaded_doc(path: &Path, meta: &std::fs::Metadata, doc: &Document) -> 
 
 pub fn inspect_pdf(path: &Path) -> Result<PdfMetadata> {
     let meta = std::fs::metadata(path)?;
-    let doc = match Document::load(path) {
+    let doc = match crate::load::document(path) {
         Ok(d) => d,
         Err(lopdf::Error::InvalidPassword | lopdf::Error::Decryption(_)) => {
             return Err(PdfError::PasswordRequired);
@@ -148,7 +132,7 @@ pub fn inspect_pdf(path: &Path) -> Result<PdfMetadata> {
 
 pub fn inspect_pdf_unlocked(path: &Path) -> Result<PdfMetadata> {
     let meta = std::fs::metadata(path)?;
-    let mut doc = match Document::load(path) {
+    let mut doc = match crate::load::document(path) {
         Ok(d) => d,
         Err(lopdf::Error::InvalidPassword | lopdf::Error::Decryption(_)) => {
             return Err(PdfError::PasswordRequired);
@@ -162,7 +146,7 @@ pub fn inspect_pdf_unlocked(path: &Path) -> Result<PdfMetadata> {
 }
 
 pub fn extract_text(path: &Path, pages: Option<&[u32]>) -> Result<String> {
-    let doc = Document::load(path)?;
+    let doc = crate::load::document(path)?;
     let page_map = doc.get_pages();
     let total = page_map.len() as u32;
     let selected: Vec<u32> = match pages {
@@ -202,11 +186,11 @@ pub struct SearchHit {
 }
 
 pub fn search_text(path: &Path, query: &str) -> Result<Vec<SearchHit>> {
-    let q = query.trim().to_lowercase();
+    let (q, _) = crate::rtl::normalize_for_rtl_search(query.trim());
     if q.is_empty() {
         return Ok(Vec::new());
     }
-    let doc = Document::load(path)?;
+    let doc = crate::load::document(path)?;
     let page_map = doc.get_pages();
     let total = page_map.len() as u32;
     let mut hits = Vec::new();
@@ -223,7 +207,7 @@ pub fn search_text(path: &Path, query: &str) -> Result<Vec<SearchHit>> {
         } else {
             positioned
         };
-        let (lower, byte_map) = lowercase_with_byte_map(&page_text);
+        let (lower, byte_map) = crate::rtl::normalize_for_rtl_search(&page_text);
         let count = lower.matches(&q).count();
         if count > 0 {
             let match_start = lower.find(&q).unwrap_or(0);
@@ -244,7 +228,10 @@ pub fn search_text(path: &Path, query: &str) -> Result<Vec<SearchHit>> {
 }
 
 pub fn unlock_pdf(input: &Path, password: &str, output: &Path) -> Result<()> {
-    let mut doc = Document::load_with_password(input, password)?;
+    let mut doc = Document::load_mem_with_options(
+        &crate::load::read(input)?,
+        lopdf::LoadOptions::with_password(password),
+    )?;
     if doc.is_encrypted() {
         doc.decrypt(password)?;
     }
