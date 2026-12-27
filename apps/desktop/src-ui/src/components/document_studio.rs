@@ -595,6 +595,22 @@ fn css_font_family(family: &str) -> &'static str {
     }
 }
 
+fn has_rtl_dominant(s: &str) -> bool {
+    let mut rtl = 0usize;
+    let mut ltr = 0usize;
+    for ch in s.chars() {
+        if matches!(
+            ch,
+            '\u{0590}'..='\u{08FF}' | '\u{FB1D}'..='\u{FDFF}' | '\u{FE70}'..='\u{FEFF}'
+        ) {
+            rtl += 1;
+        } else if ch.is_alphabetic() {
+            ltr += 1;
+        }
+    }
+    rtl > 0 && rtl >= ltr
+}
+
 /// Measure the browser's natural width (in px at 100px font size) for a PDF text span using
 /// a cached offscreen 2D canvas so `.pdf-text-span` can apply an exact `scaleX(...)` transform
 /// that locks selection highlights 1:1 onto the rendered PDF glyphs at any zoom or DPI.
@@ -753,6 +769,7 @@ pub fn DocumentStudio(
     // Tool configuration parameters
     let (split_spec, set_split_spec) = signal(initial_split);
     let (burst_size, set_burst_size) = signal::<u32>(1);
+    let (bookmark_split_depth, set_bookmark_split_depth) = signal::<u32>(0);
     let (compress_preset, set_compress_preset) = signal("balanced".to_string());
     let (export_format, set_export_format) = signal("docx".to_string());
     let (password_input, set_password_input) = signal(String::new());
@@ -918,12 +935,15 @@ pub fn DocumentStudio(
     let (comment_box_size, set_comment_box_size) = signal::<u32>(init_comment_box);
     let (comment_blink, set_comment_blink) = signal::<bool>(init_comment_blink);
 
-    // Offline OCR state (Tesseract + native Windows OCR)
+    // Offline OCR state (built-in ocrs, Tesseract, and native Windows OCR)
     let (ocr_status_info, set_ocr_status_info) = signal::<Option<tauri_api::OcrStatus>>(None);
     let (ocr_lang, set_ocr_lang) = signal("auto".to_string());
+    let (ocr_engine, set_ocr_engine) = signal("auto".to_string());
     let (ocr_scope, set_ocr_scope) = signal("current".to_string());
     let (ocr_range, set_ocr_range) = signal("1".to_string());
     let (ocr_dpi, set_ocr_dpi) = signal::<u32>(220);
+    let (ocr_force, set_ocr_force) = signal(false);
+    let (ocr_progress, set_ocr_progress) = signal::<Option<(u32, u32, String)>>(None);
 
     Effect::new(move |_| {
         if active_tool.get() == Some(StudioToolId::Ocr) && ocr_status_info.with_untracked(Option::is_none) {
@@ -933,6 +953,21 @@ pub fn DocumentStudio(
                 }
             });
         }
+    });
+
+    Effect::new(move |_| {
+        tauri_api::listen_tauri_event("ocr-progress", move |payload| {
+            let page = payload.get("page").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+            let total = payload.get("total").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+            let eng = payload
+                .get("engine")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            if total > 0 {
+                let _ = set_ocr_progress.try_set(Some((page, total, eng)));
+            }
+        });
     });
 
     let handle_run_ocr = move |_| {
@@ -959,8 +994,11 @@ pub fn DocumentStudio(
             _ => Some(vec![cur]),
         };
         let lang = ocr_lang.get_untracked();
+        let engine = ocr_engine.get_untracked();
         let dpi = ocr_dpi.get_untracked();
+        let force = ocr_force.get_untracked();
         set_busy.set(true);
+        set_ocr_progress.set(None);
         on_status.run((
             StatusKind::Idle,
             i18n.t("studio.ocr.running", "Running offline OCR..."),
@@ -973,7 +1011,9 @@ pub fn DocumentStudio(
                     target_pages.as_deref(),
                     &lang,
                     dpi,
-                    "auto",
+                    &engine,
+                    force,
+                    None,
                 )
                 .await
                 {
@@ -992,7 +1032,8 @@ pub fn DocumentStudio(
                 },
                 Err(err) => on_status.run((StatusKind::Err, err)),
             }
-            set_busy.try_set(false);
+            let _ = set_ocr_progress.try_set(None);
+            let _ = set_busy.try_set(false);
         });
     };
 
@@ -2973,6 +3014,29 @@ pub fn DocumentStudio(
         });
     };
 
+    let handle_split_bookmarks = move |_| {
+        let path = tab.with_untracked(|t| t.meta.file_path.clone());
+        let max_depth = bookmark_split_depth.get_untracked();
+        wasm_bindgen_futures::spawn_local(async move {
+            let Some(dir) = tauri_api::pick_output_dir().await else {
+                return;
+            };
+            set_busy.try_set(true);
+            match tauri_api::split_pdf_by_bookmarks(&path, max_depth, &dir).await {
+                Ok(files) => on_status.run((
+                    StatusKind::Ok,
+                    i18n.tf(
+                        "studio.status.split_bookmarks",
+                        "Split into {files} bookmark section(s) in {dir}",
+                        &[("files", &files.len().to_string()), ("dir", &dir)],
+                    ),
+                )),
+                Err(err) => on_status.run((StatusKind::Err, err)),
+            }
+            set_busy.try_set(false);
+        });
+    };
+
     let handle_save_organized_live = move || {
         let path = tab.with_untracked(|t| t.meta.file_path.clone());
         let transforms: Vec<PageTransform> = pages.with_untracked(|list| {
@@ -3950,6 +4014,7 @@ pub fn DocumentStudio(
                 <div class="inline-edit-popover-body">
                     <textarea
                         class="inline-edit-textarea"
+                        dir="auto"
                         rows="2"
                         autofocus=true
                         prop:value=move || edit_block_value.get()
@@ -4381,6 +4446,7 @@ pub fn DocumentStudio(
                         {svg_icon(IC_SEARCH, 13, "var(--text-muted)")}
                         <input
                             node_ref=search_input_ref
+                            dir="auto"
                             prop:value=move || search_query.get()
                             on:input=move |ev| set_search_query.set(event_target_value(&ev))
                             placeholder=move || i18n.t("studio.find_placeholder", "Find text (Ctrl+F)")
@@ -4812,6 +4878,7 @@ pub fn DocumentStudio(
                                         <label>{move || i18n.t("studio.edit.find_replace", "Find & Replace Across PDF")}</label>
                                         <input
                                             class="input"
+                                            dir="auto"
                                             prop:value=move || find_text_val.get()
                                             on:input=move |ev| set_find_text_val.set(event_target_value(&ev))
                                             placeholder=move || i18n.t("studio.edit.find_placeholder", "Find existing text…")
@@ -4819,6 +4886,7 @@ pub fn DocumentStudio(
                                         />
                                         <input
                                             class="input"
+                                            dir="auto"
                                             prop:value=move || replace_text_val.get()
                                             on:input=move |ev| set_replace_text_val.set(event_target_value(&ev))
                                             placeholder=move || i18n.t("studio.edit.replace_placeholder", "Replace with…")
@@ -4930,6 +4998,31 @@ pub fn DocumentStudio(
                                     >
                                         {move || i18n.t("studio.split.burst_btn", "Burst to Folder…")}
                                     </button>
+                                    <div style="border-top:1px solid var(--border);padding-top:8px">
+                                        <label>{move || i18n.t("studio.split.bookmarks_label", "Split by Bookmarks (Chapters)")}</label>
+                                        <select
+                                            class="select"
+                                            prop:value=move || bookmark_split_depth.get().to_string()
+                                            on:change=move |ev| {
+                                                if let Ok(v) = event_target_value(&ev).parse::<u32>() {
+                                                    set_bookmark_split_depth.set(v);
+                                                }
+                                            }
+                                        >
+                                            <option value="0">{move || i18n.t("studio.split.bookmarks_top", "Top-level chapters (Depth 0)")}</option>
+                                            <option value="1">{move || i18n.t("studio.split.bookmarks_depth1", "Chapters and sections (Depth 0-1)")}</option>
+                                            <option value="2">{move || i18n.t("studio.split.bookmarks_depth2", "Up to Depth 2")}</option>
+                                            <option value="99">{move || i18n.t("studio.split.bookmarks_all", "All bookmark levels")}</option>
+                                        </select>
+                                    </div>
+                                    <button
+                                        type="button"
+                                        class="btn"
+                                        disabled=move || busy.get()
+                                        on:click=handle_split_bookmarks
+                                    >
+                                        {move || i18n.t("studio.split.bookmarks_btn", "Split by Bookmarks…")}
+                                    </button>
                                 </div>
                             }.into_any(),
 
@@ -4967,6 +5060,7 @@ pub fn DocumentStudio(
                                         <label>{move || i18n.t("studio.bates.header", "Header Text")}</label>
                                         <input
                                             class="input"
+                                            dir="auto"
                                             prop:value=move || header_text.get()
                                             on:input=move |ev| set_header_text.set(event_target_value(&ev))
                                             placeholder=move || i18n.t("studio.bates.header_ph", "Company / Case Title")
@@ -4976,6 +5070,7 @@ pub fn DocumentStudio(
                                         <label>{move || i18n.t("studio.bates.footer", "Footer Text")}</label>
                                         <input
                                             class="input"
+                                            dir="auto"
                                             prop:value=move || footer_text.get()
                                             on:input=move |ev| set_footer_text.set(event_target_value(&ev))
                                             placeholder=move || i18n.t("studio.bates.footer_ph", "Confidential")
@@ -5015,6 +5110,7 @@ pub fn DocumentStudio(
                                         <label>{move || i18n.t("studio.watermark.text", "Watermark Text")}</label>
                                         <input
                                             class="input"
+                                            dir="auto"
                                             prop:value=move || watermark_text.get()
                                             on:input=move |ev| set_watermark_text.set(event_target_value(&ev))
                                         />
@@ -5058,18 +5154,57 @@ pub fn DocumentStudio(
                                                 st.default_engine,
                                                 st.engines.join(", ")
                                             ),
-                                            Some(_) => "No offline OCR engine detected. Install Tesseract OCR.".to_string(),
-                                            None => "Detecting offline OCR engines...".to_string(),
+                                            Some(_) => i18n.t("studio.ocr.unavailable", "No offline OCR engine detected. Install Tesseract OCR or provide ocrs models."),
+                                            None => i18n.t("studio.ocr.detecting", "Detecting offline OCR engines..."),
                                         }}
+                                    </div>
+                                    <div>
+                                        <label>{move || i18n.t("studio.ocr.engine", "OCR Engine")}</label>
+                                        <select
+                                            class="select"
+                                            prop:value=move || ocr_engine.get()
+                                            on:change=move |ev| set_ocr_engine.set(event_target_value(&ev))
+                                        >
+                                            <option value="auto">{move || i18n.t("studio.ocr.engine_auto", "Auto (recommended)")}</option>
+                                            <option value="ocrs">{move || i18n.t("studio.ocr.engine_ocrs", "Built-in (ocrs, Western Latin)")}</option>
+                                            <option value="tesseract">{move || i18n.t("studio.ocr.engine_tesseract", "Tesseract OCR")}</option>
+                                            <option value="windows">{move || i18n.t("studio.ocr.engine_windows", "Windows OCR")}</option>
+                                        </select>
                                     </div>
                                     <div>
                                         <label>{move || i18n.t("studio.ocr.lang", "Language (auto, eng, ara, fra, ind, vie...)")}</label>
                                         <input
                                             class="input"
+                                            list="paperbat-ocr-lang-presets"
                                             prop:value=move || ocr_lang.get()
                                             on:input=move |ev| set_ocr_lang.set(event_target_value(&ev))
                                             placeholder="auto"
                                         />
+                                        <datalist id="paperbat-ocr-lang-presets">
+                                            {move || {
+                                                // Installed languages only, in each
+                                                // engine's own spelling; free text
+                                                // stays possible for compounds.
+                                                let mut values = vec!["auto".to_string()];
+                                                if let Some(st) = ocr_status_info.get() {
+                                                    for group in &st.engine_languages {
+                                                        for lang in &group.languages {
+                                                            if !values.contains(lang) {
+                                                                values.push(lang.clone());
+                                                            }
+                                                        }
+                                                    }
+                                                    for lang in &st.languages {
+                                                        if !values.contains(lang) {
+                                                            values.push(lang.clone());
+                                                        }
+                                                    }
+                                                }
+                                                values.into_iter().map(|val| {
+                                                    view! { <option value=val></option> }
+                                                }).collect_view()
+                                            }}
+                                        </datalist>
                                     </div>
                                     <div>
                                         <label>{move || i18n.t("studio.ocr.scope", "Pages")}</label>
@@ -5105,12 +5240,36 @@ pub fn DocumentStudio(
                                             <option value="200">"200 DPI (Fast)"</option>
                                             <option value="220">"220 DPI (Balanced)"</option>
                                             <option value="300">"300 DPI (Sharp)"</option>
+                                            <option value="400">"400 DPI (Ultra / Arabic & CJK)"</option>
                                         </select>
                                     </div>
+                                    <label class="settings-inline-check" style="margin-top:2px">
+                                        <input
+                                            type="checkbox"
+                                            prop:checked=move || ocr_force.get()
+                                            on:change=move |ev| set_ocr_force.set(event_target_checked(&ev))
+                                        />
+                                        <span>{move || i18n.t("studio.ocr.force", "Re-OCR pages that already have text")}</span>
+                                    </label>
+                                    <Show when=move || ocr_progress.get().is_some()>
+                                        <div style="font-size:11.5px;color:var(--blue)">
+                                            {move || ocr_progress.get().map(|(done, total, eng)| {
+                                                i18n.tf(
+                                                    "studio.ocr.progress",
+                                                    "Processing page {done} of {total} ({engine})...",
+                                                    &[
+                                                        ("done", &done.to_string()),
+                                                        ("total", &total.to_string()),
+                                                        ("engine", &eng),
+                                                    ],
+                                                )
+                                            }).unwrap_or_default()}
+                                        </div>
+                                    </Show>
                                     <button
                                         type="button"
                                         class="btn btn-primary"
-                                        disabled=move || busy.get()
+                                        disabled=move || busy.get() || ocr_status_info.get().is_some_and(|s| !s.available)
                                         on:click=handle_run_ocr
                                     >
                                         {svg_icon(IC_SEARCH, 13, "currentColor")}
@@ -5265,6 +5424,7 @@ pub fn DocumentStudio(
                                                             <textarea
                                                                 id=id_input
                                                                 class="comment-card-input"
+                                                                dir="auto"
                                                                 style=move || format!("font-size:{}px", comment_font_size.get())
                                                                 prop:value=move || {
                                                                     comment_drafts
@@ -5433,7 +5593,7 @@ pub fn DocumentStudio(
                         <button
                             type="button"
                             class=move || if quick_mode.get() == QuickMode::Select { "quick-tool-btn active" } else { "quick-tool-btn" }
-                            title=move || i18n.t("studio.quick.select", "Select / View (V or Esc)")
+                            data-tooltip=move || i18n.t("studio.quick.select", "Select / View (V or Esc)")
                             on:click=move |_| set_quick_mode.set(QuickMode::Select)
                         >
                             {svg_icon(IC_POINTER, 16, "currentColor")}
@@ -5441,7 +5601,7 @@ pub fn DocumentStudio(
                         <button
                             type="button"
                             class=move || if quick_mode.get() == QuickMode::Hand { "quick-tool-btn active" } else { "quick-tool-btn" }
-                            title=move || i18n.t("studio.quick.hand", "Hand Pan Tool (H) — Drag to scroll")
+                            data-tooltip=move || i18n.t("studio.quick.hand", "Hand Pan Tool (H) — Drag to scroll")
                             on:click=move |_| set_quick_mode.set(QuickMode::Hand)
                         >
                             {svg_icon(IC_HAND, 16, "currentColor")}
@@ -5449,7 +5609,7 @@ pub fn DocumentStudio(
                         <button
                             type="button"
                             class=move || if quick_mode.get() == QuickMode::EditContent { "quick-tool-btn active" } else { "quick-tool-btn" }
-                            title=move || i18n.t("studio.quick.edit", "Edit Existing Text & Images (E)")
+                            data-tooltip=move || i18n.t("studio.quick.edit", "Edit Existing Text & Images (E)")
                             on:click=move |_| activate_mode(QuickMode::EditContent)
                         >
                             {svg_icon(IC_EDIT, 16, "currentColor")}
@@ -5457,7 +5617,7 @@ pub fn DocumentStudio(
                         <button
                             type="button"
                             class=move || if quick_mode.get() == QuickMode::Comment { "quick-tool-btn active" } else { "quick-tool-btn" }
-                            title=move || i18n.t("studio.quick.comment", "Sticky Note Comment (S)")
+                            data-tooltip=move || i18n.t("studio.quick.comment", "Sticky Note Comment (S)")
                             on:click=move |_| activate_mode(QuickMode::Comment)
                         >
                             {svg_icon(IC_COMMENT, 16, "currentColor")}
@@ -5465,7 +5625,7 @@ pub fn DocumentStudio(
                         <button
                             type="button"
                             class=move || if quick_mode.get() == QuickMode::Highlight { "quick-tool-btn active" } else { "quick-tool-btn" }
-                            title=move || i18n.t("studio.quick.highlight", "Highlight Region (U)")
+                            data-tooltip=move || i18n.t("studio.quick.highlight", "Highlight Region (U)")
                             on:click=move |_| activate_mode(QuickMode::Highlight)
                         >
                             {svg_icon(IC_HIGHLIGHT, 16, "currentColor")}
@@ -5473,7 +5633,7 @@ pub fn DocumentStudio(
                         <button
                             type="button"
                             class=move || if quick_mode.get() == QuickMode::Draw { "quick-tool-btn active" } else { "quick-tool-btn" }
-                            title=move || i18n.t("studio.quick.draw", "Freehand Ink Draw (D)")
+                            data-tooltip=move || i18n.t("studio.quick.draw", "Freehand Ink Draw (D)")
                             on:click=move |_| activate_mode(QuickMode::Draw)
                         >
                             {svg_icon(IC_PEN, 16, "currentColor")}
@@ -5481,7 +5641,7 @@ pub fn DocumentStudio(
                         <button
                             type="button"
                             class=move || if quick_mode.get() == QuickMode::Text { "quick-tool-btn active" } else { "quick-tool-btn" }
-                            title=move || i18n.t("studio.quick.text", "Add New Text (T)")
+                            data-tooltip=move || i18n.t("studio.quick.text", "Add New Text (T)")
                             on:click=move |_| activate_mode(QuickMode::Text)
                         >
                             {svg_icon(IC_TYPE, 16, "currentColor")}
@@ -5489,7 +5649,7 @@ pub fn DocumentStudio(
                         <button
                             type="button"
                             class=move || if quick_mode.get() == QuickMode::Sign { "quick-tool-btn active" } else { "quick-tool-btn" }
-                            title=move || i18n.t("tools.sign.label", "Fill & Sign")
+                            data-tooltip=move || i18n.t("tools.sign.label", "Fill & Sign")
                             on:click=move |_| activate_mode(QuickMode::Sign)
                         >
                             {svg_icon(IC_PEN, 16, "#a78bfa")}
@@ -5497,7 +5657,7 @@ pub fn DocumentStudio(
                         <button
                             type="button"
                             class=move || if quick_mode.get() == QuickMode::CertSign { "quick-tool-btn active" } else { "quick-tool-btn" }
-                            title=move || i18n.t("tools.cert_sign.label", "Sign with Certificate")
+                            data-tooltip=move || i18n.t("tools.cert_sign.label", "Sign with Certificate")
                             on:click=move |_| activate_mode(QuickMode::CertSign)
                         >
                             {svg_icon(IC_SHIELD, 16, "#22c55e")}
@@ -5505,7 +5665,7 @@ pub fn DocumentStudio(
                         <button
                             type="button"
                             class=move || if quick_mode.get() == QuickMode::Stamp { "quick-tool-btn active" } else { "quick-tool-btn" }
-                            title=move || i18n.t("tools.stamp.label", "Add Stamp")
+                            data-tooltip=move || i18n.t("tools.stamp.label", "Add Stamp")
                             on:click=move |_| activate_mode(QuickMode::Stamp)
                         >
                             {svg_icon(IC_STAMP, 16, "currentColor")}
@@ -5513,7 +5673,7 @@ pub fn DocumentStudio(
                         <button
                             type="button"
                             class=move || if quick_mode.get() == QuickMode::Redact { "quick-tool-btn active" } else { "quick-tool-btn" }
-                            title=move || i18n.t("studio.quick.redact", "Permanent Black Redact")
+                            data-tooltip=move || i18n.t("studio.quick.redact", "Permanent Black Redact")
                             on:click=move |_| activate_mode(QuickMode::Redact)
                         >
                             {svg_icon(IC_EYE_OFF, 16, "currentColor")}
@@ -5566,6 +5726,7 @@ pub fn DocumentStudio(
                                         <span>{move || i18n.t("studio.add_text_hint", "Click page to place text:")}</span>
                                         <input
                                             class="input"
+                                            dir="auto"
                                             style="width:155px"
                                             prop:value=move || text_draft.get()
                                             on:input=move |ev| set_text_draft.set(event_target_value(&ev))
@@ -5681,6 +5842,7 @@ pub fn DocumentStudio(
                                         <span>{move || i18n.t("studio.comment_hint", "Click page to drop sticky note:")}</span>
                                         <input
                                             class="input"
+                                            dir="auto"
                                             style="width:240px"
                                             prop:value=move || note_comment.get()
                                             on:input=move |ev| set_note_comment.set(event_target_value(&ev))
@@ -6141,8 +6303,9 @@ pub fn DocumentStudio(
                                                                     fs_cqh,
                                                                     scale_x,
                                                                 );
+                                                                let text_dir = if has_rtl_dominant(&tb.text) { "rtl" } else { "ltr" };
                                                                 view! {
-                                                                    <div class="pdf-text-span" style=style_str>{tb.text}</div>
+                                                                    <div class="pdf-text-span" dir=text_dir style=style_str>{tb.text}</div>
                                                                 }
                                                             }).collect_view();
                                                             view! {
@@ -6352,6 +6515,7 @@ pub fn DocumentStudio(
                                                                             </div>
                                                                             <textarea
                                                                                 class="inline-bbox-editor"
+                                                                                dir="auto"
                                                                                 style=move || {
                                                                                     let script_scale = if matches!(edit_block_script.get().as_str(), "sub" | "sup") {
                                                                                         0.62
@@ -7003,6 +7167,7 @@ pub fn DocumentStudio(
                                                             </label>
                                                             <input
                                                                 class="input"
+                                                                dir="auto"
                                                                 disabled=read_only
                                                                 aria-label=fname
                                                                 prop:value=move || form_draft.with(|m| m.get(&fname_val).cloned().unwrap_or_default())
@@ -7201,6 +7366,7 @@ pub fn DocumentStudio(
                                     <label style="font-size:11px;color:var(--text-muted)">{move || i18n.t("studio.meta.title", "Title")}</label>
                                     <input
                                         class="input"
+                                        dir="auto"
                                         placeholder=move || i18n.t("studio.meta.title_ph", "Document title")
                                         prop:value=move || meta_title.get()
                                         on:input=move |ev| set_meta_title.set(event_target_value(&ev))
@@ -7208,6 +7374,7 @@ pub fn DocumentStudio(
                                     <label style="font-size:11px;color:var(--text-muted)">{move || i18n.t("studio.meta.author", "Author")}</label>
                                     <input
                                         class="input"
+                                        dir="auto"
                                         placeholder=move || i18n.t("studio.meta.author_ph", "Author name")
                                         prop:value=move || meta_author.get()
                                         on:input=move |ev| set_meta_author.set(event_target_value(&ev))
@@ -7215,6 +7382,7 @@ pub fn DocumentStudio(
                                     <label style="font-size:11px;color:var(--text-muted)">{move || i18n.t("studio.meta.subject", "Subject")}</label>
                                     <input
                                         class="input"
+                                        dir="auto"
                                         placeholder=move || i18n.t("studio.meta.subject_ph", "Subject / topic")
                                         prop:value=move || meta_subject.get()
                                         on:input=move |ev| set_meta_subject.set(event_target_value(&ev))
@@ -7222,6 +7390,7 @@ pub fn DocumentStudio(
                                     <label style="font-size:11px;color:var(--text-muted)">{move || i18n.t("studio.meta.keywords", "Keywords")}</label>
                                     <input
                                         class="input"
+                                        dir="auto"
                                         placeholder=move || i18n.t("studio.meta.keywords_ph", "comma, separated, tags")
                                         prop:value=move || meta_keywords.get()
                                         on:input=move |ev| set_meta_keywords.set(event_target_value(&ev))
@@ -7287,7 +7456,7 @@ pub fn DocumentStudio(
                                         {svg_icon(IC_COPY, 13, "currentColor")}
                                         " " {move || i18n.t("studio.text.copy_all", "Copy All Text")}
                                     </button>
-                                    <pre class="text-preview">
+                                    <pre class="text-preview" dir="auto">
                                         {move || extracted_text.get().unwrap_or_else(|| i18n.t("studio.text.empty", "Click Extract All Text to inspect selectable text."))}
                                     </pre>
                                 </div>
@@ -7318,7 +7487,7 @@ pub fn DocumentStudio(
                                                         }
                                                     >
                                                         <strong>{move || i18n.tf("common.page_n_hits", "Page {page} ({count})", &[("page", &pnum.to_string()), ("count", &match_count.to_string())])}</strong>
-                                                        <span style="font-size:11px;color:var(--text-muted)">{snip}</span>
+                                                        <span dir="auto" style="font-size:11px;color:var(--text-muted);unicode-bidi:plaintext">{snip}</span>
                                                     </button>
                                                 }
                                             }).collect_view().into_any()
@@ -7990,6 +8159,8 @@ pub fn DocumentStudio(
                                 >
                                     <option value="200">{move || i18n.t("print.quality_standard", "Standard (200 DPI)")}</option>
                                     <option value="300">{move || i18n.t("print.quality_high", "High (300 DPI)")}</option>
+                                    <option value="400">{move || i18n.t("print.quality_ultra", "Ultra (400 DPI)")}</option>
+                                    <option value="600">{move || i18n.t("print.quality_maximum", "Maximum (600 DPI)")}</option>
                                 </select>
                             </div>
                         </div>
@@ -8237,9 +8408,9 @@ pub fn DocumentStudio(
                                 </div>
                                 <div style="display:flex;flex-direction:column;gap:8px;font-size:12px">
                                     <strong style="color:#4ade80">{added_title}</strong>
-                                    <pre class="text-preview" style="max-height:160px">{added_body}</pre>
+                                    <pre class="text-preview" dir="auto" style="max-height:160px">{added_body}</pre>
                                     <strong style="color:#f87171">{removed_title}</strong>
-                                    <pre class="text-preview" style="max-height:160px">{removed_body}</pre>
+                                    <pre class="text-preview" dir="auto" style="max-height:160px">{removed_body}</pre>
                                 </div>
                             </div>
                             <div class="modal-actions">
