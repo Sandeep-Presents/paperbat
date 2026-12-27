@@ -772,6 +772,107 @@ fn write_invisible_text_layer(
     Ok(())
 }
 
+/// Whether the built-in `ocrs` recognition model can read `lang`.
+///
+/// The published `ocrs` models recognize Latin script only, so a request for a
+/// non-Latin language (Arabic, Persian, Hebrew, Cyrillic, CJK, ...) must not
+/// be routed to `ocrs`: it would return garbled Latin look-alikes instead of
+/// failing. Accepts Tesseract codes (`ara`, `fas`, `chi_sim`), BCP 47 tags
+/// (`ar`, `fa`, `zh-Hans`, `ar-EG`), and compounds (`ara+eng`); a compound is
+/// supported only when every part is. Empty / `auto` keeps the current
+/// behavior and counts as supported. Unknown codes count as unsupported so
+/// they fail loudly instead of silently producing nonsense.
+fn ocrs_supports_lang(lang: &str) -> bool {
+    // Latin-script languages, Tesseract code and BCP 47 primary subtag alike.
+    const LATIN: &[&str] = &[
+        "afr", "af", "aze", "az", "bos", "bs", "cat", "ca", "ceb", "ces", "cze", "cs", "cym",
+        "wel", "cy", "dan", "da", "deu", "ger", "de", "eng", "en", "epo", "eo", "est", "et", "eus",
+        "baq", "eu", "fin", "fi", "fra", "fre", "fr", "gle", "ga", "glg", "gl", "hat", "ht", "hrv",
+        "hr", "hun", "hu", "ind", "id", "isl", "ice", "is", "ita", "it", "jav", "jv", "lat", "la",
+        "lav", "lv", "lit", "lt", "ltz", "lb", "mlt", "mt", "msa", "may", "ms", "nld", "dut", "nl",
+        "nor", "no", "nob", "nb", "nno", "nn", "pol", "pl", "por", "pt", "que", "qu", "ron", "rum",
+        "ro", "slk", "slo", "sk", "slv", "sl", "spa", "es", "sqi", "alb", "sq", "srp_latn", "sun",
+        "su", "swa", "sw", "swe", "sv", "tgl", "tl", "tur", "tr", "uzb", "uz", "vie", "vi",
+    ];
+    lang.split(['+', ',', ' '])
+        .map(|t| t.trim().to_ascii_lowercase())
+        .filter(|t| !t.is_empty())
+        .all(|token| {
+            if token == "auto" {
+                return true;
+            }
+            // BCP 47: judge by the primary subtag (`ar-EG` -> `ar`), but keep
+            // Tesseract's underscore codes (`chi_sim`, `srp_latn`) whole.
+            let primary = token.split('-').next().unwrap_or("");
+            LATIN.contains(&token.as_str()) || LATIN.contains(&primary)
+        })
+}
+
+/// Pick the OCR engine for a request. Pure and model-free so the routing —
+/// in particular never sending a non-Latin language to the Latin-only
+/// `ocrs` model — is unit-testable without any engine installed.
+fn choose_ocr_engine(
+    req_engine: &str,
+    lang: &str,
+    ocrs_available: bool,
+    ocrs_feature_enabled: bool,
+    tesseract_available: bool,
+    windows_available: bool,
+) -> Result<String> {
+    let lang_supported = ocrs_supports_lang(lang);
+    match req_engine {
+        "" | "auto" => {
+            if ocrs_available && lang_supported {
+                Ok("ocrs".to_string())
+            } else if tesseract_available {
+                Ok("tesseract".to_string())
+            } else if windows_available {
+                Ok("windows".to_string())
+            } else if !lang_supported {
+                Err(PdfError::InvalidInput(format!(
+                    "No offline OCR engine here can read '{lang}': the built-in ocrs model recognizes Latin script only. Install tesseract-ocr with '{lang}' language data (e.g. apt install tesseract-ocr-{lang} / brew install tesseract) or, on Windows, install the matching OCR language pack."
+                )))
+            } else {
+                Err(PdfError::InvalidInput(
+                    "No offline OCR engine found. Install tesseract-ocr (e.g. apt install tesseract-ocr / brew install tesseract) or provide ocrs models via --models / PAPERBAT_OCR_MODELS.".into(),
+                ))
+            }
+        }
+        "ocrs" => {
+            if !ocrs_feature_enabled {
+                return Err(PdfError::InvalidInput(
+                    "The built-in ocrs engine is not enabled in this binary. Use the paperbat CLI or choose 'tesseract' / 'windows'.".into(),
+                ));
+            }
+            if !lang_supported {
+                return Err(PdfError::InvalidInput(format!(
+                    "The built-in ocrs engine cannot read '{lang}': its recognition model covers Latin script only, so it would return garbled text. Choose 'tesseract' (with '{lang}' language data installed) or 'windows' OCR instead."
+                )));
+            }
+            Ok("ocrs".to_string())
+        }
+        "tesseract" => {
+            if !tesseract_available {
+                return Err(PdfError::InvalidInput(
+                    "Tesseract CLI was not found on PATH or standard install directories.".into(),
+                ));
+            }
+            Ok("tesseract".to_string())
+        }
+        "windows" => {
+            if !windows_available {
+                return Err(PdfError::InvalidInput(
+                    "Windows offline OCR is only available on Windows.".into(),
+                ));
+            }
+            Ok("windows".to_string())
+        }
+        other => Err(PdfError::InvalidInput(format!(
+            "Unsupported OCR engine '{other}'. Use 'auto', 'ocrs', 'tesseract', or 'windows'."
+        ))),
+    }
+}
+
 /// Run offline OCR on the selected PDF pages (all pages when `pages` is `None`).
 /// When `output` is `Some`, writes a new searchable PDF with an invisible `3 Tr` text layer.
 pub fn ocr_pdf(
@@ -806,53 +907,17 @@ pub fn ocr_pdf_with_options(
     let req_engine = opts.engine.trim().to_ascii_lowercase();
     let tesseract_bin = find_tesseract_bin();
     let resolved_models = resolve_ocrs_models_dir(opts.models_dir);
-    let ocrs_available = cfg!(feature = "ocr")
-        && resolved_models.as_deref().is_some_and(has_ocrs_models);
+    let ocrs_available =
+        cfg!(feature = "ocr") && resolved_models.as_deref().is_some_and(has_ocrs_models);
 
-    let chosen_engine = match req_engine.as_str() {
-        "" | "auto" => {
-            if ocrs_available {
-                "ocrs".to_string()
-            } else if tesseract_bin.is_some() {
-                "tesseract".to_string()
-            } else if cfg!(target_os = "windows") {
-                "windows".to_string()
-            } else {
-                return Err(PdfError::InvalidInput(
-                    "No offline OCR engine found. Install tesseract-ocr (e.g. apt install tesseract-ocr / brew install tesseract) or provide ocrs models via --models / PAPERBAT_OCR_MODELS.".into(),
-                ));
-            }
-        }
-        "ocrs" => {
-            if !cfg!(feature = "ocr") {
-                return Err(PdfError::InvalidInput(
-                    "The built-in ocrs engine is not enabled in this binary. Use the paperbat CLI or choose 'tesseract' / 'windows'.".into(),
-                ));
-            }
-            "ocrs".to_string()
-        }
-        "tesseract" => {
-            if tesseract_bin.is_none() {
-                return Err(PdfError::InvalidInput(
-                    "Tesseract CLI was not found on PATH or standard install directories.".into(),
-                ));
-            }
-            "tesseract".to_string()
-        }
-        "windows" => {
-            if !cfg!(target_os = "windows") {
-                return Err(PdfError::InvalidInput(
-                    "Windows offline OCR is only available on Windows.".into(),
-                ));
-            }
-            "windows".to_string()
-        }
-        other => {
-            return Err(PdfError::InvalidInput(format!(
-                "Unsupported OCR engine '{other}'. Use 'auto', 'ocrs', 'tesseract', or 'windows'."
-            )));
-        }
-    };
+    let chosen_engine = choose_ocr_engine(
+        &req_engine,
+        opts.lang,
+        ocrs_available,
+        cfg!(feature = "ocr"),
+        tesseract_bin.is_some(),
+        cfg!(target_os = "windows"),
+    )?;
 
     let pdf_bytes = std::fs::read(input)?;
     let mut doc = match Document::load_mem(&pdf_bytes) {
@@ -986,4 +1051,68 @@ pub fn ocr_pdf_with_options(
         text: all_text.join("\n\n"),
         pages: page_results,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ocrs_supports_latin_and_auto_languages() {
+        for lang in [
+            "", "auto", "eng", "en", "fra", "fr", "deu", "de", "spa", "vie", "tur", "eng+fra",
+            "srp_latn",
+        ] {
+            assert!(ocrs_supports_lang(lang), "{lang} should be supported");
+        }
+    }
+
+    #[test]
+    fn ocrs_rejects_non_latin_languages() {
+        // Arabic / Persian / Urdu / Hebrew / Cyrillic / Greek / CJK / Indic,
+        // in Tesseract codes, BCP 47 tags, and compounds.
+        for lang in [
+            "ara", "ar", "ar-EG", "fas", "per", "fa", "urd", "ur", "heb", "he", "rus", "ru", "ukr",
+            "ell", "el", "chi_sim", "chi_tra", "zh-Hans", "jpn", "ja", "kor", "ko", "hin", "hi",
+            "tha", "ara+eng", "fas+eng", "eng+ara",
+        ] {
+            assert!(!ocrs_supports_lang(lang), "{lang} should be unsupported");
+        }
+    }
+
+    #[test]
+    fn auto_skips_ocrs_for_arabic_and_falls_back() {
+        // ocrs models present, Arabic requested: must not pick ocrs.
+        let chosen = choose_ocr_engine("auto", "ara", true, true, true, false).unwrap();
+        assert_eq!(chosen, "tesseract");
+        let chosen = choose_ocr_engine("auto", "ara", true, true, false, true).unwrap();
+        assert_eq!(chosen, "windows");
+        // Latin request still prefers ocrs, as before.
+        let chosen = choose_ocr_engine("auto", "eng", true, true, true, false).unwrap();
+        assert_eq!(chosen, "ocrs");
+        let chosen = choose_ocr_engine("auto", "auto", true, true, false, false).unwrap();
+        assert_eq!(chosen, "ocrs");
+    }
+
+    #[test]
+    fn auto_arabic_without_fallback_errors_clearly() {
+        let err = choose_ocr_engine("auto", "ara", true, true, false, false)
+            .expect_err("arabic with only ocrs available must fail");
+        let msg = err.to_string();
+        assert!(msg.contains("Latin script only"), "unexpected error: {msg}");
+        assert!(msg.contains("tesseract"), "unexpected error: {msg}");
+    }
+
+    #[test]
+    fn explicit_ocrs_with_arabic_errors_clearly() {
+        let err = choose_ocr_engine("ocrs", "ara", true, true, true, false)
+            .expect_err("explicit ocrs + arabic must fail");
+        let msg = err.to_string();
+        assert!(msg.contains("Latin script only"), "unexpected error: {msg}");
+        // Explicit ocrs with a Latin language still works.
+        assert_eq!(
+            choose_ocr_engine("ocrs", "fra", true, true, false, false).unwrap(),
+            "ocrs"
+        );
+    }
 }
