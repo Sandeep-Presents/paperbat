@@ -196,12 +196,24 @@ impl Drop for TempDirGuard {
     }
 }
 
+/// Languages actually installed for one OCR engine, as reported by that engine
+/// (Tesseract `--list-langs`, Windows `AvailableRecognizerLanguages`, or `eng` for `ocrs`).
+/// Codes keep each engine's own spelling: `ara` for Tesseract, `ar-SA` for Windows OCR.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OcrEngineLanguages {
+    pub engine: String,
+    pub languages: Vec<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct OcrStatus {
     pub available: bool,
     pub engines: Vec<String>,
     pub default_engine: String,
     pub languages: Vec<String>,
+    /// Installed languages grouped by engine, in the same order as `engines`.
+    #[serde(default)]
+    pub engine_languages: Vec<OcrEngineLanguages>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -256,6 +268,24 @@ fn find_tesseract_bin() -> Option<PathBuf> {
     None
 }
 
+/// Parse `tesseract --list-langs` output into installed language codes,
+/// skipping the header line and duplicates while keeping the reported order.
+/// `osd` (orientation/script detection data) is kept when installed, matching
+/// what Tesseract itself reports.
+pub fn parse_tesseract_langs(output: &str) -> Vec<String> {
+    let mut langs: Vec<String> = Vec::new();
+    for line in output.lines() {
+        let t = line.trim();
+        if t.is_empty() || t.starts_with("List of available languages") {
+            continue;
+        }
+        if !langs.iter().any(|l| l == t) {
+            langs.push(t.to_string());
+        }
+    }
+    langs
+}
+
 fn list_tesseract_langs(bin: &Path) -> Vec<String> {
     let mut cmd = Command::new(bin);
     cmd.arg("--list-langs");
@@ -264,14 +294,18 @@ fn list_tesseract_langs(bin: &Path) -> Vec<String> {
     let Ok(out) = cmd.output() else {
         return Vec::new();
     };
-    let text = String::from_utf8_lossy(&out.stdout);
-    let mut langs = Vec::new();
-    for line in text.lines() {
+    parse_tesseract_langs(&String::from_utf8_lossy(&out.stdout))
+}
+
+/// Parse Windows OCR `AvailableRecognizerLanguages` tags (one BCP-47 tag per
+/// line), skipping blank lines and duplicates while keeping the reported order.
+pub fn parse_windows_ocr_langs(output: &str) -> Vec<String> {
+    let mut langs: Vec<String> = Vec::new();
+    for line in output.lines() {
         let t = line.trim();
-        if t.is_empty() || t.starts_with("List of available languages") {
-            continue;
+        if !t.is_empty() && !langs.iter().any(|l| l == t) {
+            langs.push(t.to_string());
         }
-        langs.push(t.to_string());
     }
     langs
 }
@@ -300,55 +334,82 @@ $langs | ForEach-Object { $_.LanguageTag }
     if !out.status.success() {
         return Vec::new();
     }
-    String::from_utf8_lossy(&out.stdout)
-        .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty())
-        .map(ToOwned::to_owned)
-        .collect()
+    parse_windows_ocr_langs(&String::from_utf8_lossy(&out.stdout))
+}
+
+/// Probe the installed engines and their languages. Only the engines named by
+/// `probe_tesseract` / `probe_windows` are queried for languages, so an OCR run
+/// does not pay for probing engines it will not use.
+fn collect_engine_languages(
+    ocrs_available: bool,
+    tesseract_bin: Option<&Path>,
+    probe_tesseract: bool,
+    probe_windows: bool,
+) -> Vec<OcrEngineLanguages> {
+    let mut groups = Vec::new();
+    if ocrs_available {
+        groups.push(OcrEngineLanguages {
+            engine: "ocrs".to_string(),
+            languages: vec!["eng".to_string()],
+        });
+    }
+    if probe_tesseract
+        && let Some(bin) = tesseract_bin
+    {
+        groups.push(OcrEngineLanguages {
+            engine: "tesseract".to_string(),
+            languages: list_tesseract_langs(bin),
+        });
+    }
+    #[cfg(target_os = "windows")]
+    if probe_windows {
+        let win_langs = list_windows_ocr_langs();
+        if !win_langs.is_empty() {
+            groups.push(OcrEngineLanguages {
+                engine: "windows".to_string(),
+                languages: win_langs,
+            });
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    let _ = probe_windows;
+    groups
 }
 
 pub fn ocr_status() -> OcrStatus {
-    let mut engines = Vec::new();
-    let mut languages = Vec::new();
+    ocr_status_with_models_dir(None)
+}
 
-    if cfg!(feature = "ocr")
-        && resolve_ocrs_models_dir(None)
+/// Like [`ocr_status`], but an explicit `ocrs` models folder is honoured, so
+/// `paperbat ocr --status --models <dir>` reports the built-in backend too.
+pub fn ocr_status_with_models_dir(models_dir: Option<&Path>) -> OcrStatus {
+    let ocrs_available = cfg!(feature = "ocr")
+        && resolve_ocrs_models_dir(models_dir)
             .as_deref()
-            .is_some_and(has_ocrs_models)
-    {
-        engines.push("ocrs".to_string());
-        languages.push("eng".to_string());
-    }
-
-    if let Some(bin) = find_tesseract_bin() {
-        engines.push("tesseract".to_string());
-        for l in list_tesseract_langs(&bin) {
-            if !languages.contains(&l) {
-                languages.push(l);
+            .is_some_and(has_ocrs_models);
+    let tesseract_bin = find_tesseract_bin();
+    let engine_languages = collect_engine_languages(
+        ocrs_available,
+        tesseract_bin.as_deref(),
+        true,
+        true,
+    );
+    let engines: Vec<String> = engine_languages.iter().map(|g| g.engine.clone()).collect();
+    let mut languages: Vec<String> = Vec::new();
+    for group in &engine_languages {
+        for l in &group.languages {
+            if !languages.contains(l) {
+                languages.push(l.clone());
             }
         }
     }
-
-    #[cfg(target_os = "windows")]
-    {
-        let win_langs = list_windows_ocr_langs();
-        if !win_langs.is_empty() {
-            engines.push("windows".to_string());
-            for l in win_langs {
-                if !languages.contains(&l) {
-                    languages.push(l);
-                }
-            }
-        }
-    }
-
     let default_engine = engines.first().cloned().unwrap_or_default();
     OcrStatus {
         available: !engines.is_empty(),
         engines,
         default_engine,
         languages,
+        engine_languages,
     }
 }
 
@@ -587,7 +648,6 @@ pub(crate) fn map_lang_to_tesseract(lang: &str) -> String {
     }
 }
 
-#[cfg(any(target_os = "windows", test))]
 fn map_lang_to_bcp47(lang: &str) -> Option<String> {
     let lo = lang.trim().to_ascii_lowercase();
     let primary = lo.split(['+', ',', ' ']).next().unwrap_or("");
@@ -1540,38 +1600,132 @@ fn ocrs_supports_lang(lang: &str) -> bool {
         })
 }
 
-/// Pick the OCR engine for a request. Pure and model-free so the routing (in
-/// particular never sending non-Latin or unsupported diacritic languages to the
-/// Western-Latin `ocrs` model) is unit-testable without any engine installed.
+/// Whether `lang` can run on `engine` given its installed `languages`.
+/// `"auto"` (or empty) is supported by any engine that has a language installed
+/// (`ocrs` always reports `eng`). Tesseract accepts BCP-47/ISO spellings via
+/// [`map_lang_to_tesseract`] and `+`-joined codes when every part is installed;
+/// Windows OCR accepts one language (exact recognizer tag, primary subtag, or a
+/// Tesseract code that maps to one) and rejects `+` compounds; `ocrs` follows
+/// its Western-Latin model coverage regardless of the single `eng` it reports.
+pub fn ocr_engine_supports_language(engine: &str, languages: &[String], lang: &str) -> bool {
+    let requested = lang.trim();
+    match engine {
+        "ocrs" => ocrs_supports_lang(requested),
+        "windows" => {
+            if requested.is_empty() || requested.eq_ignore_ascii_case("auto") {
+                return !languages.is_empty();
+            }
+            if requested.contains(['+', ',', ' ']) {
+                return false;
+            }
+            let Some(prefix) = map_lang_to_bcp47(requested) else {
+                return false;
+            };
+            let prefix = prefix.to_ascii_lowercase();
+            languages.iter().any(|tag| {
+                let tag = tag.to_ascii_lowercase();
+                tag == prefix || tag.starts_with(&format!("{prefix}-"))
+            })
+        }
+        _ => {
+            if requested.is_empty() || requested.eq_ignore_ascii_case("auto") {
+                return languages.iter().any(|l| !l.eq_ignore_ascii_case("osd"));
+            }
+            map_lang_to_tesseract(requested)
+                .split('+')
+                .all(|part| languages.iter().any(|l| l.eq_ignore_ascii_case(part)))
+        }
+    }
+}
+
+/// Resolve the code passed to Tesseract: an explicit code mapped to traineddata
+/// spelling, and for `"auto"` `eng` when installed, otherwise the first
+/// installed recognition language (skipping `osd`), so a machine with only
+/// `ara` data OCRs Arabic instead of failing on a missing `eng`.
+pub fn resolve_tesseract_language(languages: &[String], lang: &str) -> String {
+    let requested = lang.trim();
+    if !requested.is_empty() && !requested.eq_ignore_ascii_case("auto") {
+        return map_lang_to_tesseract(requested);
+    }
+    if languages.iter().any(|l| l.eq_ignore_ascii_case("eng")) {
+        return "eng".to_string();
+    }
+    languages
+        .iter()
+        .find(|l| !l.eq_ignore_ascii_case("osd"))
+        .cloned()
+        .unwrap_or_else(|| "eng".to_string())
+}
+
+fn installed_languages_summary(available: &[OcrEngineLanguages]) -> String {
+    if available.is_empty() {
+        return "(none)".to_string();
+    }
+    available
+        .iter()
+        .map(|g| {
+            let langs = if g.languages.is_empty() {
+                "(none)".to_string()
+            } else {
+                g.languages.join(", ")
+            };
+            format!("{}: {langs}", g.engine)
+        })
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+/// Pick the OCR engine for a request from the engines and languages actually
+/// installed, validating `lang` against them before any page is rendered.
+/// `"auto"` takes the first engine that supports `lang` (never sending
+/// non-Latin or unsupported-diacritic languages to the Western-Latin `ocrs`
+/// model); a named engine must be installed and support it. Errors name the
+/// installed codes so the user can pick one instead of guessing. Pure and
+/// model-free so the routing is unit-testable without any engine installed.
 fn choose_ocr_engine(
+    available: &[OcrEngineLanguages],
     req_engine: &str,
     lang: &str,
-    ocrs_available: bool,
     ocrs_feature_enabled: bool,
-    tesseract_available: bool,
-    windows_available: bool,
+    windows_platform: bool,
     ppocr_available: bool,
 ) -> Result<String> {
-    let lang_supported = ocrs_supports_lang(lang);
+    let summary = installed_languages_summary(available);
+    let group = |name: &str| available.iter().find(|g| g.engine == name);
     match req_engine {
         "" | "auto" => {
             if ppocr_available && crate::ocr_ppocr::ppocr_supports_lang(lang) {
-                Ok("ppocr".to_string())
-            } else if ocrs_available && lang_supported {
-                Ok("ocrs".to_string())
-            } else if tesseract_available {
-                Ok("tesseract".to_string())
-            } else if windows_available {
-                Ok("windows".to_string())
-            } else if !lang_supported {
-                Err(PdfError::InvalidInput(format!(
-                    "No offline OCR engine here can read '{lang}': the built-in ocrs model supports Western Latin scripts only. Install tesseract-ocr with language data for '{lang}' (for example 'apt install tesseract-ocr-ara' on Debian/Ubuntu or 'brew install tesseract') or, on Windows, install the matching OCR language pack."
-                )))
-            } else {
-                Err(PdfError::InvalidInput(
-                    "No offline OCR engine found. Install tesseract-ocr (e.g. apt install tesseract-ocr / brew install tesseract) or provide ocrs models via --models / PAPERBAT_OCR_MODELS.".into(),
-                ))
+                return Ok("ppocr".to_string());
             }
+            if let Some(g) = available
+                .iter()
+                .find(|g| ocr_engine_supports_language(&g.engine, &g.languages, lang))
+            {
+                return Ok(g.engine.clone());
+            }
+            if available.is_empty() {
+                if !ocrs_supports_lang(lang) {
+                    return Err(PdfError::InvalidInput(format!(
+                        "No offline OCR engine here can read '{lang}': the built-in ocrs model supports Western Latin scripts only. Install tesseract-ocr with language data for '{lang}' (for example 'apt install tesseract-ocr-ara' on Debian/Ubuntu or 'brew install tesseract') or, on Windows, install the matching OCR language pack."
+                    )));
+                }
+                return Err(PdfError::InvalidInput(
+                    "No offline OCR engine found. Install tesseract-ocr (e.g. apt install tesseract-ocr / brew install tesseract) or provide ocrs models via --models / PAPERBAT_OCR_MODELS.".into(),
+                ));
+            }
+            if available
+                .iter()
+                .all(|g| g.engine != "ocrs" && g.languages.is_empty())
+                && group("ocrs").is_none()
+            {
+                return Err(PdfError::InvalidInput(format!(
+                    "An OCR engine was found, but no OCR language is installed. Installed OCR languages: {summary}. Install Tesseract language data or a Windows OCR language pack."
+                )));
+            }
+            Err(PdfError::InvalidInput(format!(
+                "OCR language '{}' is not installed for any available engine. Installed OCR languages: {summary}. Install the matching Tesseract language data or Windows OCR language pack, or choose an installed code.",
+                lang.trim()
+            )))
         }
         "ocrs" => {
             if !ocrs_feature_enabled {
@@ -1579,7 +1733,7 @@ fn choose_ocr_engine(
                     "The built-in ocrs engine is not enabled in this binary. Use the paperbat CLI or choose 'tesseract' / 'windows'.".into(),
                 ));
             }
-            if !lang_supported {
+            if !ocrs_supports_lang(lang) {
                 return Err(PdfError::InvalidInput(format!(
                     "The built-in ocrs engine cannot reliably read '{lang}': its recognition model covers Western Latin scripts only. Choose 'tesseract' (with '{lang}' language data installed) or 'windows' OCR instead."
                 )));
@@ -1607,18 +1761,35 @@ fn choose_ocr_engine(
             Ok("ppocr".to_string())
         }
         "tesseract" => {
-            if !tesseract_available {
+            let Some(g) = group("tesseract") else {
                 return Err(PdfError::InvalidInput(
                     "Tesseract CLI was not found on PATH or standard install directories.".into(),
                 ));
+            };
+            if !ocr_engine_supports_language("tesseract", &g.languages, lang) {
+                return Err(PdfError::InvalidInput(format!(
+                    "OCR language '{}' is not installed for the 'tesseract' engine. Installed OCR languages: {summary}. Install the matching Tesseract language data, or choose an installed code.",
+                    lang.trim()
+                )));
             }
             Ok("tesseract".to_string())
         }
         "windows" => {
-            if !windows_available {
+            if !windows_platform {
                 return Err(PdfError::InvalidInput(
                     "Windows offline OCR is only available on Windows.".into(),
                 ));
+            }
+            let Some(g) = group("windows") else {
+                return Err(PdfError::InvalidInput(format!(
+                    "No Windows OCR language pack is installed. Installed OCR languages: {summary}. Install a Windows OCR language pack, or choose another engine."
+                )));
+            };
+            if !ocr_engine_supports_language("windows", &g.languages, lang) {
+                return Err(PdfError::InvalidInput(format!(
+                    "OCR language '{}' is not installed for the 'windows' engine. Installed OCR languages: {summary}. Install the matching Windows OCR language pack, or choose an installed code.",
+                    lang.trim()
+                )));
             }
             Ok("windows".to_string())
         }
@@ -1672,25 +1843,9 @@ pub fn ocr_pdf_with_progress<F>(
 where
     F: FnMut(u32, u32, &str),
 {
-    let req_engine = opts.engine.trim().to_ascii_lowercase();
-    let tesseract_bin = find_tesseract_bin();
-    let resolved_models = resolve_ocrs_models_dir(opts.models_dir);
-    let ocrs_available =
-        cfg!(feature = "ocr") && resolved_models.as_deref().is_some_and(has_ocrs_models);
-
-    let ppocr_models = crate::ocr_ppocr::resolve_ppocr_models_dir(opts.models_dir);
-    let ppocr_available = cfg!(feature = "ocr") && ppocr_models.is_some();
-    let chosen_engine = choose_ocr_engine(
-        &req_engine,
-        opts.lang,
-        ocrs_available,
-        cfg!(feature = "ocr"),
-        tesseract_bin.is_some(),
-        cfg!(target_os = "windows"),
-        ppocr_available,
-    )?;
-
-    let pdf_bytes = std::fs::read(input)?;
+    // Encrypted/unreadable documents are rejected before any engine probing,
+    // so a password error is never masked by a missing OCR engine.
+    let pdf_bytes = crate::load::read(input)?;
     let mut doc = match Document::load_mem(&pdf_bytes) {
         Ok(d) => d,
         Err(lopdf::Error::InvalidPassword | lopdf::Error::Decryption(_)) => {
@@ -1703,6 +1858,37 @@ where
             "Document is password-protected; unlock it before running OCR.".into(),
         ));
     }
+
+    let req_engine = opts.engine.trim().to_ascii_lowercase();
+    let tesseract_bin = find_tesseract_bin();
+    let resolved_models = resolve_ocrs_models_dir(opts.models_dir);
+    let ocrs_available =
+        cfg!(feature = "ocr") && resolved_models.as_deref().is_some_and(has_ocrs_models);
+
+    let ppocr_models = crate::ocr_ppocr::resolve_ppocr_models_dir(opts.models_dir);
+    let ppocr_available = cfg!(feature = "ocr") && ppocr_models.is_some();
+    let available = collect_engine_languages(
+        ocrs_available,
+        tesseract_bin.as_deref(),
+        matches!(req_engine.as_str(), "" | "auto" | "tesseract"),
+        matches!(req_engine.as_str(), "" | "auto" | "windows"),
+    );
+    let chosen_engine = choose_ocr_engine(
+        &available,
+        &req_engine,
+        opts.lang,
+        cfg!(feature = "ocr"),
+        cfg!(target_os = "windows"),
+        ppocr_available,
+    )?;
+    let chosen_languages: Vec<String> = available
+        .iter()
+        .find(|g| g.engine == chosen_engine)
+        .map(|g| g.languages.clone())
+        .unwrap_or_default();
+    // Resolve Tesseract `auto` against the installed data (`eng`, else the
+    // first installed recognition language) instead of assuming `eng` exists.
+    let tesseract_lang = resolve_tesseract_language(&chosen_languages, opts.lang);
 
     let page_map = doc.get_pages();
     let total = page_map.len() as u32;
@@ -1853,7 +2039,7 @@ where
             } else {
                 let png = encode_rgb_png(&rgb)?;
                 let bin = tesseract_bin.as_deref().expect("checked above");
-                run_tesseract_on_png(bin, &png, rgb.width(), rgb.height(), opts.lang, eff_dpi)?
+                run_tesseract_on_png(bin, &png, rgb.width(), rgb.height(), &tesseract_lang, eff_dpi)?
             };
 
             if let Some(ref mut col) = collector
@@ -1887,7 +2073,9 @@ where
 
     let used_lang = {
         let t = opts.lang.trim();
-        if t.is_empty() {
+        if chosen_engine == "tesseract" {
+            tesseract_lang.clone()
+        } else if t.is_empty() {
             if chosen_engine == "ocrs" {
                 "eng".to_string()
             } else {
@@ -1993,36 +2181,63 @@ mod tests {
         assert_eq!(map_lang_to_bcp47("chi_sim").as_deref(), Some("zh-Hans"));
     }
 
+    fn group(engine: &str, langs: &[&str]) -> OcrEngineLanguages {
+        OcrEngineLanguages {
+            engine: engine.to_string(),
+            languages: langs.iter().map(|l| l.to_string()).collect(),
+        }
+    }
+
     #[test]
     fn auto_routes_arabic_script_to_ppocr_when_pack_present() {
         for lang in ["ara", "fas", "urd", "ckb", "ara+eng"] {
-            let chosen = choose_ocr_engine("auto", lang, true, true, true, false, true).unwrap();
+            let chosen = choose_ocr_engine(&[], "auto", lang, true, false, true).unwrap();
             assert_eq!(chosen, "ppocr", "{lang}");
         }
-        let chosen = choose_ocr_engine("auto", "eng", true, true, true, false, true).unwrap();
+        let all = vec![group("ocrs", &["eng"])];
+        let chosen = choose_ocr_engine(&all, "auto", "eng", true, false, true).unwrap();
         assert_eq!(chosen, "ocrs");
-        let err = choose_ocr_engine("ppocr", "ara", true, true, true, false, false).unwrap_err();
+        let err = choose_ocr_engine(&[], "ppocr", "ara", true, false, false).unwrap_err();
         assert!(err.to_string().contains("model pack not found"), "{err}");
     }
 
     #[test]
     fn auto_skips_ocrs_for_arabic_and_falls_back() {
-        let chosen = choose_ocr_engine("auto", "ara", true, true, true, false, false).unwrap();
-        assert_eq!(chosen, "tesseract");
-        let chosen = choose_ocr_engine("auto", "ara", true, true, false, true, false).unwrap();
-        assert_eq!(chosen, "windows");
-        let chosen = choose_ocr_engine("auto", "eng", true, true, true, false, false).unwrap();
-        assert_eq!(chosen, "ocrs");
-        let chosen = choose_ocr_engine("auto", "auto", true, true, false, false, false).unwrap();
-        assert_eq!(chosen, "ocrs");
-        let chosen = choose_ocr_engine("auto", "vie", true, true, true, false, false).unwrap();
-        assert_eq!(chosen, "tesseract");
+        let all = vec![
+            group("ocrs", &["eng"]),
+            group("tesseract", &["eng", "ara"]),
+            group("windows", &["en-US", "ar-SA"]),
+        ];
+        assert_eq!(
+            choose_ocr_engine(&all, "auto", "ara", true, true, false).unwrap(),
+            "tesseract"
+        );
+        assert_eq!(
+            choose_ocr_engine(&all[..1], "auto", "eng", true, false, false).unwrap(),
+            "ocrs"
+        );
+        assert_eq!(
+            choose_ocr_engine(&all, "auto", "auto", true, true, false).unwrap(),
+            "ocrs"
+        );
+        // Vietnamese diacritics are outside the ocrs model; Tesseract has it.
+        let vie = vec![group("ocrs", &["eng"]), group("tesseract", &["eng", "vie"])];
+        assert_eq!(
+            choose_ocr_engine(&vie, "auto", "vie", true, false, false).unwrap(),
+            "tesseract"
+        );
+        // Arabic with only a Windows pack installed routes to Windows.
+        let win = vec![group("ocrs", &["eng"]), group("windows", &["ar-SA"])];
+        assert_eq!(
+            choose_ocr_engine(&win, "auto", "ara", true, true, false).unwrap(),
+            "windows"
+        );
     }
 
     #[test]
     fn auto_arabic_without_fallback_errors_clearly() {
-        let err = choose_ocr_engine("auto", "ara", true, true, false, false, false)
-            .expect_err("arabic with only ocrs available must fail");
+        let err = choose_ocr_engine(&[], "auto", "ara", true, false, false)
+            .expect_err("arabic with no engine available must fail");
         let msg = err.to_string();
         assert!(msg.contains("Western Latin"), "unexpected error: {msg}");
         assert!(msg.contains("tesseract"), "unexpected error: {msg}");
@@ -2030,13 +2245,65 @@ mod tests {
 
     #[test]
     fn explicit_ocrs_with_arabic_errors_clearly() {
-        let err = choose_ocr_engine("ocrs", "ara", true, true, true, false, false)
+        let err = choose_ocr_engine(&[], "ocrs", "ara", true, false, false)
             .expect_err("explicit ocrs + arabic must fail");
         let msg = err.to_string();
         assert!(msg.contains("Western Latin"), "unexpected error: {msg}");
         assert_eq!(
-            choose_ocr_engine("ocrs", "fra", true, true, false, false, false).unwrap(),
+            choose_ocr_engine(&[], "ocrs", "fra", true, false, false).unwrap(),
             "ocrs"
+        );
+    }
+
+    #[test]
+    fn uninstalled_language_fails_early_naming_installed_codes() {
+        let all = vec![group("tesseract", &["eng", "ara", "osd"])];
+        let err = choose_ocr_engine(&all, "tesseract", "fra", true, false, false)
+            .expect_err("fra is not installed");
+        let msg = err.to_string();
+        assert!(msg.contains("'fra'"), "unexpected error: {msg}");
+        assert!(msg.contains("tesseract: eng, ara, osd"), "unexpected error: {msg}");
+        // BCP-47 spellings and compounds validate against traineddata names.
+        assert_eq!(
+            choose_ocr_engine(&all, "tesseract", "ar-EG+en", true, false, false).unwrap(),
+            "tesseract"
+        );
+        assert!(choose_ocr_engine(&all, "auto", "deu", true, false, false).is_err());
+        // An engine with no language data reports that, not a guessed code.
+        let bare = vec![group("tesseract", &[])];
+        let err = choose_ocr_engine(&bare, "auto", "eng", true, false, false).unwrap_err();
+        assert!(err.to_string().contains("no OCR language is installed"), "{err}");
+    }
+
+    #[test]
+    fn windows_language_matching_and_compound_rejection() {
+        let langs = vec!["en-US".to_string(), "ar-SA".to_string()];
+        assert!(ocr_engine_supports_language("windows", &langs, "ara"));
+        assert!(ocr_engine_supports_language("windows", &langs, "ar-SA"));
+        assert!(ocr_engine_supports_language("windows", &langs, "auto"));
+        assert!(!ocr_engine_supports_language("windows", &langs, "fra"));
+        assert!(!ocr_engine_supports_language("windows", &langs, "ara+eng"));
+    }
+
+    #[test]
+    fn tesseract_auto_resolves_to_first_installed_without_eng() {
+        let ara_only = vec!["ara".to_string(), "osd".to_string()];
+        assert_eq!(resolve_tesseract_language(&ara_only, "auto"), "ara");
+        let with_eng = vec!["ara".to_string(), "eng".to_string()];
+        assert_eq!(resolve_tesseract_language(&with_eng, "auto"), "eng");
+        assert_eq!(resolve_tesseract_language(&with_eng, "ar"), "ara");
+        assert_eq!(resolve_tesseract_language(&[], "auto"), "eng");
+    }
+
+    #[test]
+    fn parses_engine_language_listings() {
+        assert_eq!(
+            parse_tesseract_langs("List of available languages in \"/usr/share\":\neng\nara\neng\n"),
+            vec!["eng".to_string(), "ara".to_string()]
+        );
+        assert_eq!(
+            parse_windows_ocr_langs("en-US\r\nar-SA\n\nen-US\n"),
+            vec!["en-US".to_string(), "ar-SA".to_string()]
         );
     }
 
