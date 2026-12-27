@@ -1,11 +1,11 @@
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use pdf_core::{
     CompressOptions, CompressPreset, CropMargins, HeaderFooterConfig, NormalizedRect,
-    add_header_footer_bates, burst_pdf, compare_pdfs, compress_pdf, crop_pages, export_to_docx,
-    export_to_html, export_to_markdown, extract_text, fill_form_fields, images_to_pdf,
-    insert_blank_page, insert_image_on_page, inspect_pdf, list_bookmarks, list_form_fields,
-    merge_pdfs, ocr_pdf, ocr_status, parse_page_ranges, preflight_audit, render_page_png,
-    sanitize_metadata, split_pdf, summarize_pdf,
+    OcrRunOptions, add_header_footer_bates, burst_pdf, compare_pdfs, compress_pdf, crop_pages,
+    export_to_docx, export_to_html, export_to_markdown, extract_text, fill_form_fields,
+    images_to_pdf, insert_blank_page, insert_image_on_page, inspect_pdf, list_bookmarks,
+    list_form_fields, merge_pdfs, ocr_pdf_with_options, parse_page_ranges, preflight_audit,
+    render_page_png, sanitize_metadata, split_pdf, split_pdf_by_bookmarks, summarize_pdf,
 };
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -407,6 +407,19 @@ fn tool_definitions() -> Value {
             }
         },
         {
+            "name": "pdf_split_bookmarks",
+            "description": "Split a PDF into chapter/section PDFs based on its bookmarks (outlines).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "input": { "type": "string" },
+                    "max_depth": { "type": "integer", "minimum": 0, "default": 0 },
+                    "output_dir": { "type": "string" }
+                },
+                "required": ["input", "output_dir"]
+            }
+        },
+        {
             "name": "pdf_compress",
             "description": "Compress a PDF using light, balanced, or extreme image/stream compression.",
             "inputSchema": {
@@ -612,16 +625,18 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "pdf_ocr",
-            "description": "Run offline OCR (Tesseract or native Windows OCR) on PDF pages and optionally save a searchable PDF with an invisible text layer.",
+            "description": "Run offline OCR (built-in ocrs, Tesseract, or native Windows OCR) on PDF pages and optionally save a searchable PDF with an invisible text layer.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "input": { "type": "string" },
-                    "output": { "type": "string", "description": "Optional output path for searchable PDF" },
+                    "output": { "type": "string", "description": "Optional output path for searchable PDF (blocked in --read-only mode)" },
                     "pages": { "type": "string", "description": "Optional 1-based page range, e.g. '1-3, 5'" },
                     "lang": { "type": "string", "default": "auto" },
-                    "dpi": { "type": "integer", "minimum": 150, "maximum": 300, "default": 220 },
-                    "engine": { "type": "string", "enum": ["auto", "tesseract", "windows"], "default": "auto" }
+                    "dpi": { "type": "integer", "minimum": 150, "maximum": 400, "default": 220 },
+                    "engine": { "type": "string", "enum": ["auto", "ocrs", "tesseract", "windows"], "default": "auto" },
+                    "force": { "type": "boolean", "default": false, "description": "Re-OCR pages that already contain extractable text" },
+                    "models_dir": { "type": "string", "description": "Optional directory with ocrs ONNX model files" }
                 },
                 "required": ["input"]
             }
@@ -635,7 +650,12 @@ fn to_pretty_json<T: serde::Serialize>(value: &T) -> Result<String, String> {
 }
 
 fn dispatch_tool(name: &str, args: &Value, policy: &McpSecurityPolicy) -> Result<Value, String> {
-    if !policy.is_tool_allowed(name) {
+    let has_output = args
+        .get("output")
+        .and_then(Value::as_str)
+        .is_some_and(|s| !s.trim().is_empty());
+    let read_only_ocr = name == "pdf_ocr" && !has_output;
+    if !read_only_ocr && !policy.is_tool_allowed(name) {
         return Err(format!(
             "Access denied: tool '{name}' is disabled in --read-only mode"
         ));
@@ -717,6 +737,17 @@ fn dispatch_tool(name: &str, args: &Value, policy: &McpSecurityPolicy) -> Result
             let output_dir = policy.check_write_dir(&get_str("output_dir")?)?;
             let parts =
                 burst_pdf(&input, pages_per_chunk, &output_dir).map_err(|e| e.to_string())?;
+            Ok(json!([{ "type": "text", "text": to_pretty_json(&parts)? }]))
+        }
+        "pdf_split_bookmarks" => {
+            let input = policy.check_read_path(&get_str("input")?)?;
+            let max_depth = args
+                .get("max_depth")
+                .and_then(Value::as_u64)
+                .unwrap_or(0) as u32;
+            let output_dir = policy.check_write_dir(&get_str("output_dir")?)?;
+            let parts = split_pdf_by_bookmarks(&input, max_depth, &output_dir)
+                .map_err(|e| e.to_string())?;
             Ok(json!([{ "type": "text", "text": to_pretty_json(&parts)? }]))
         }
         "pdf_compress" => {
@@ -887,19 +918,26 @@ fn dispatch_tool(name: &str, args: &Value, policy: &McpSecurityPolicy) -> Result
             let lang = args.get("lang").and_then(Value::as_str).unwrap_or("auto");
             let dpi = args.get("dpi").and_then(Value::as_u64).unwrap_or(220) as u32;
             let engine = args.get("engine").and_then(Value::as_str).unwrap_or("auto");
-            let st = ocr_status();
-            if !st.available {
-                return Err("No offline OCR engine available on this host.".to_string());
-            }
-            let res = ocr_pdf(
-                &input,
-                output.as_deref(),
-                pages.as_deref(),
+            let force = args.get("force").and_then(Value::as_bool).unwrap_or(false);
+            let models_dir = args
+                .get("models_dir")
+                .and_then(Value::as_str)
+                .filter(|s| !s.trim().is_empty())
+                .map(PathBuf::from);
+            let opts = OcrRunOptions {
+                pages: pages.as_deref(),
                 lang,
                 dpi,
                 engine,
-            )
-            .map_err(|e| e.to_string())?;
+                force,
+                models_dir: models_dir.as_deref(),
+                detect_orientation: args
+                    .get("detect_orientation")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
+            };
+            let res = ocr_pdf_with_options(&input, output.as_deref(), &opts)
+                .map_err(|e| e.to_string())?;
             Ok(json!([{ "type": "text", "text": to_pretty_json(&res)? }]))
         }
         "pdf_compare" => {
