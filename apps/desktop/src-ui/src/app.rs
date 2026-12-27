@@ -10,8 +10,8 @@ use crate::tauri_api::{
     storage_get, storage_remove, storage_set,
 };
 use crate::tool_registry::{
-    HomePrefs, default_pinned_vec, load_home_prefs, load_pinned_tools, save_home_prefs,
-    save_pinned_tools,
+    ALL_TOOLS_CATEGORIES, HomePrefs, default_pinned_vec, load_home_prefs, load_pinned_tools,
+    save_home_prefs, save_pinned_tools, tool_count,
 };
 use crate::types::{OpenTab, RecentFileEntry, SavedSessionTab, StatusKind, StatusMsg};
 use leptos::prelude::*;
@@ -162,7 +162,10 @@ struct PaletteItem {
     badge: &'static str,
 }
 
-const PALETTE_ITEMS: &[PaletteItem] = &[
+/// App-level commands in the Ctrl+K palette. Every tool from the tool registry
+/// is added on top of these (see `palette_entries`), so the palette always
+/// covers the full tool set without a second hand-maintained list.
+const PALETTE_COMMANDS: &[PaletteItem] = &[
     PaletteItem {
         id: "open",
         title_key: "palette.open.title",
@@ -184,36 +187,9 @@ const PALETTE_ITEMS: &[PaletteItem] = &[
     PaletteItem {
         id: "all_tools",
         title_key: "palette.all_tools.title",
-        title: "All Tools Directory (37 Tools)",
+        title: "All Tools Directory ({count} Tools)",
         sub_key: "palette.all_tools.sub",
-        subtitle: "Browse all 37 PDF tools",
-        badge_key: "palette.badge.view",
-        badge: "View",
-    },
-    PaletteItem {
-        id: "scan_to_pdf",
-        title_key: "palette.scan_to_pdf.title",
-        title: "Create PDF from Scan",
-        sub_key: "palette.scan_to_pdf.sub",
-        subtitle: "Capture from a local WIA or SANE scanner",
-        badge_key: "palette.badge.create",
-        badge: "Create",
-    },
-    PaletteItem {
-        id: "insert_from_file",
-        title_key: "palette.insert_from_file.title",
-        title: "Insert Pages from File",
-        sub_key: "palette.insert_from_file.sub",
-        subtitle: "Insert a PDF, Word (.docx), or image after current page",
-        badge_key: "palette.badge.pages",
-        badge: "Pages",
-    },
-    PaletteItem {
-        id: "spaces",
-        title_key: "palette.spaces.title",
-        title: "PDF Spaces (Work Across Files)",
-        sub_key: "palette.spaces.sub",
-        subtitle: "Group PDFs and search across all of them",
+        subtitle: "Browse all {count} PDF tools",
         badge_key: "palette.badge.view",
         badge: "View",
     },
@@ -225,123 +201,6 @@ const PALETTE_ITEMS: &[PaletteItem] = &[
         subtitle: "Recent files, templates & quick actions",
         badge_key: "palette.badge.view",
         badge: "View",
-    },
-    PaletteItem {
-        id: "edit",
-        title_key: "palette.edit.title",
-        title: "Edit PDF (In-Place Text & Images)",
-        sub_key: "palette.edit.sub",
-        subtitle: "Click existing text or images directly in stream",
-        badge_key: "palette.badge.edit",
-        badge: "Edit",
-    },
-    PaletteItem {
-        id: "export",
-        title_key: "palette.export.title",
-        title: "Export PDF (Word .docx / MD / HTML / PNG)",
-        sub_key: "palette.export.sub",
-        subtitle: "Convert to Word, Markdown, HTML, or images",
-        badge_key: "palette.badge.convert",
-        badge: "Convert",
-    },
-    PaletteItem {
-        id: "organize",
-        title_key: "palette.organize.title",
-        title: "Organize Pages Grid",
-        sub_key: "palette.organize.sub",
-        subtitle: "Reorder, rotate, duplicate, extract & insert blank",
-        badge_key: "palette.badge.pages",
-        badge: "Pages",
-    },
-    PaletteItem {
-        id: "combine",
-        title_key: "palette.combine.title",
-        title: "Combine / Merge PDFs",
-        sub_key: "palette.combine.sub",
-        subtitle: "Merge multiple PDFs into one file",
-        badge_key: "palette.badge.pages",
-        badge: "Pages",
-    },
-    PaletteItem {
-        id: "compress",
-        title_key: "palette.compress.title",
-        title: "Compress PDF",
-        sub_key: "palette.compress.sub",
-        subtitle: "Downsample images & compact streams",
-        badge_key: "palette.badge.optimize",
-        badge: "Optimize",
-    },
-    PaletteItem {
-        id: "sign",
-        title_key: "palette.sign.title",
-        title: "Fill & Sign (Draw / Type / Image)",
-        sub_key: "palette.sign.sub",
-        subtitle: "Place your handwritten signature, also from a photo",
-        badge_key: "palette.badge.sign",
-        badge: "Sign",
-    },
-    PaletteItem {
-        id: "cert_sign",
-        title_key: "palette.cert_sign.title",
-        title: "Sign with Certificate",
-        sub_key: "palette.cert_sign.sub",
-        subtitle: "Digital signature with a .p12 / .pfx ID",
-        badge_key: "palette.badge.sign",
-        badge: "Sign",
-    },
-    PaletteItem {
-        id: "preflight",
-        title_key: "palette.preflight.title",
-        title: "Print & Archival Preflight Audit",
-        sub_key: "palette.preflight.sub",
-        subtitle: "0–100 score: fonts, images, metadata & encryption",
-        badge_key: "palette.badge.inspect",
-        badge: "Inspect",
-    },
-    PaletteItem {
-        id: "compare",
-        title_key: "palette.compare.title",
-        title: "Visual Compare (Pixel + Text Diff)",
-        sub_key: "palette.compare.sub",
-        subtitle: "Side-by-side magenta visual diff",
-        badge_key: "palette.badge.inspect",
-        badge: "Inspect",
-    },
-    PaletteItem {
-        id: "bates",
-        title_key: "palette.bates.title",
-        title: "Headers, Footers & Bates Numbering",
-        sub_key: "palette.bates.sub",
-        subtitle: "Legal exhibit prefixes & page numbering",
-        badge_key: "palette.badge.pages",
-        badge: "Pages",
-    },
-    PaletteItem {
-        id: "protect",
-        title_key: "palette.protect.title",
-        title: "Protect PDF (AES-256 Encryption)",
-        sub_key: "palette.protect.sub",
-        subtitle: "Lock PDF with PDF 2.0 AES-256 password",
-        badge_key: "palette.badge.secure",
-        badge: "Secure",
-    },
-    PaletteItem {
-        id: "redact",
-        title_key: "palette.redact.title",
-        title: "Redact Permanently",
-        sub_key: "palette.redact.sub",
-        subtitle: "Black out sensitive regions",
-        badge_key: "palette.badge.secure",
-        badge: "Secure",
-    },
-    PaletteItem {
-        id: "sanitize",
-        title_key: "palette.sanitize.title",
-        title: "Sanitize Hidden Metadata",
-        sub_key: "palette.sanitize.sub",
-        subtitle: "Strip /Info dictionary and XMP metadata",
-        badge_key: "palette.badge.secure",
-        badge: "Secure",
     },
     PaletteItem {
         id: "load_lang",
@@ -399,6 +258,102 @@ const PALETTE_ITEMS: &[PaletteItem] = &[
     },
 ];
 
+/// One rendered palette row: an app command or a registry tool, already
+/// translated, with a lowercase haystack for filtering.
+#[derive(Clone)]
+struct PaletteEntry {
+    id: &'static str,
+    title: String,
+    subtitle: String,
+    badge: String,
+    search: String,
+}
+
+fn palette_entries(i18n: I18n) -> Vec<PaletteEntry> {
+    let count = tool_count().to_string();
+    let command_entry = |item: &PaletteItem| {
+        // Locales may carry a literal count instead of the {count} placeholder;
+        // tf leaves those untouched.
+        let title = i18n.tf(item.title_key, item.title, &[("count", &count)]);
+        let subtitle = i18n.tf(item.sub_key, item.subtitle, &[("count", &count)]);
+        let badge = i18n.t(item.badge_key, item.badge);
+        let search = format!(
+            "{title} {subtitle} {badge} {} {}",
+            item.title, item.subtitle
+        )
+        .to_ascii_lowercase();
+        PaletteEntry {
+            id: item.id,
+            title,
+            subtitle,
+            badge,
+            search,
+        }
+    };
+    let tool_entries = ALL_TOOLS_CATEGORIES.iter().flat_map(|cat| {
+        let badge = i18n.t(&format!("tools.cat.{}", cat.id), cat.title);
+        cat.tools.iter().map(move |tool| {
+            let title = i18n.t(&format!("tools.{}.label", tool.id), tool.label);
+            let subtitle = i18n.t(&format!("tools.{}.desc", tool.id), tool.description);
+            let search = format!(
+                "{title} {subtitle} {badge} {} {} {}",
+                tool.label,
+                tool.description,
+                tool.keywords.join(" ")
+            )
+            .to_ascii_lowercase();
+            PaletteEntry {
+                id: tool.id,
+                title,
+                subtitle,
+                badge: badge.clone(),
+                search,
+            }
+        })
+    });
+    // File/home commands first, then every tool, then the remaining commands.
+    PALETTE_COMMANDS[..4]
+        .iter()
+        .map(command_entry)
+        .chain(tool_entries)
+        .chain(PALETTE_COMMANDS[4..].iter().map(command_entry))
+        .collect()
+}
+
+/// Move the palette highlight by `delta`, wrapping around both ends.
+/// An empty list keeps the highlight at 0.
+fn palette_move(current: usize, len: usize, delta: i32) -> usize {
+    if len == 0 {
+        return 0;
+    }
+    let len = len as i32;
+    (current as i32 + delta).rem_euclid(len) as usize
+}
+
+/// Keep the highlight inside a list that may have shrunk under it.
+fn palette_clamp(current: usize, len: usize) -> usize {
+    current.min(len.saturating_sub(1))
+}
+
+/// Scroll the highlighted palette row into the visible part of the list.
+fn scroll_palette_item(list_ref: NodeRef<leptos::html::Div>, index: usize) {
+    let (Some(list), Some(item)) = (
+        list_ref.get_untracked(),
+        web_sys::window()
+            .and_then(|w| w.document())
+            .and_then(|d| d.get_element_by_id(&format!("palette-item-{index}"))),
+    ) else {
+        return;
+    };
+    let list_rect = list.get_bounding_client_rect();
+    let item_rect = item.get_bounding_client_rect();
+    if item_rect.top() < list_rect.top() {
+        list.set_scroll_top(list.scroll_top() - (list_rect.top() - item_rect.top()) as i32);
+    } else if item_rect.bottom() > list_rect.bottom() {
+        list.set_scroll_top(list.scroll_top() + (item_rect.bottom() - list_rect.bottom()) as i32);
+    }
+}
+
 fn copy_str_clipboard(text: &str) {
     if let Some(win) = web_sys::window() {
         let nav = win.navigator();
@@ -431,6 +386,15 @@ pub fn App() -> impl IntoView {
     let (shortcuts_open, set_shortcuts_open) = signal(false);
     let (palette_open, set_palette_open) = signal(false);
     let (palette_query, set_palette_query) = signal(String::new());
+    let (palette_index, set_palette_index) = signal(0usize);
+    let palette_list_ref = NodeRef::<leptos::html::Div>::new();
+    let palette_filtered: Signal<Vec<PaletteEntry>> = Signal::derive(move || {
+        let q = palette_query.get().trim().to_ascii_lowercase();
+        palette_entries(i18n)
+            .into_iter()
+            .filter(|entry| q.is_empty() || entry.search.contains(&q))
+            .collect()
+    });
     let (drag_hover, set_drag_hover) = signal(false);
     let (pending_close_tab, set_pending_close_tab) = signal::<Option<String>>(None);
     let (pending_unlock, set_pending_unlock) = signal::<Option<(String, Option<String>)>>(None);
@@ -1331,6 +1295,7 @@ pub fn App() -> impl IntoView {
                         e.prevent_default();
                         set_palette_open.update(|v| *v = !*v);
                         set_palette_query.set(String::new());
+                        set_palette_index.set(0);
                         return;
                     }
                     if ctrl && key.eq_ignore_ascii_case("p") {
@@ -1629,7 +1594,7 @@ pub fn App() -> impl IntoView {
                                 <button type="button" on:click=move |_| { set_menu_open.set(false); combine_files_cb.run(()); }>
                                     {move || i18n.t("menu.combine_pdfs", "Combine PDFs…")}
                                 </button>
-                                <button type="button" on:click=move |_| { set_menu_open.set(false); set_palette_open.set(true); }>
+                                <button type="button" on:click=move |_| { set_menu_open.set(false); set_palette_query.set(String::new()); set_palette_index.set(0); set_palette_open.set(true); }>
                                     {move || i18n.t("menu.command_palette", "Command Palette (Ctrl+K)")}
                                 </button>
                                 <button type="button" on:click=move |_| { set_menu_open.set(false); set_shortcuts_open.set(true); }>
@@ -1752,6 +1717,7 @@ pub fn App() -> impl IntoView {
                         title=move || i18n.t("menu.command_palette", "Command Palette (Ctrl+K)")
                         on:click=move |_| {
                             set_palette_query.set(String::new());
+                            set_palette_index.set(0);
                             set_palette_open.set(true);
                         }
                     >
@@ -2058,48 +2024,110 @@ pub fn App() -> impl IntoView {
                                 autofocus=true
                                 placeholder=move || i18n.t("palette.placeholder", "Type a command or tool (e.g. export, preflight, organize, dark)...")
                                 prop:value=move || palette_query.get()
-                                on:input=move |ev| set_palette_query.set(event_target_value(&ev))
+                                on:input=move |ev| {
+                                    set_palette_query.set(event_target_value(&ev));
+                                    set_palette_index.set(0);
+                                    if let Some(list) = palette_list_ref.get_untracked() {
+                                        list.set_scroll_top(0);
+                                    }
+                                }
+                                on:keydown=move |ev: web_sys::KeyboardEvent| {
+                                    let len = palette_filtered.with_untracked(Vec::len);
+                                    match ev.key().as_str() {
+                                        "ArrowDown" | "ArrowUp" => {
+                                            ev.prevent_default();
+                                            ev.stop_propagation();
+                                            let delta = if ev.key() == "ArrowDown" { 1 } else { -1 };
+                                            let next = palette_move(
+                                                palette_clamp(palette_index.get_untracked(), len),
+                                                len,
+                                                delta,
+                                            );
+                                            set_palette_index.set(next);
+                                            scroll_palette_item(palette_list_ref, next);
+                                        }
+                                        "Enter" => {
+                                            ev.prevent_default();
+                                            ev.stop_propagation();
+                                            let selected = palette_clamp(
+                                                palette_index.get_untracked(),
+                                                len,
+                                            );
+                                            if let Some(entry) =
+                                                palette_filtered.with_untracked(|list| {
+                                                    list.get(selected).map(|e| e.id)
+                                                })
+                                            {
+                                                run_command(entry);
+                                            }
+                                        }
+                                        "Escape" => {
+                                            ev.prevent_default();
+                                            ev.stop_propagation();
+                                            set_palette_open.set(false);
+                                        }
+                                        _ => {}
+                                    }
+                                }
                                 style="flex:1;background:transparent;border:none;outline:none;color:var(--text);font-size:15px"
                             />
                             <kbd>"Esc"</kbd>
                         </div>
-                        <div style="max-height:360px;overflow-y:auto;margin-top:8px;display:flex;flex-direction:column;gap:4px">
+                        <div
+                            node_ref=palette_list_ref
+                            role="listbox"
+                            style="max-height:360px;overflow-y:auto;margin-top:8px;display:flex;flex-direction:column;gap:4px"
+                        >
                             {move || {
-                                let q = palette_query.get().to_ascii_lowercase();
-                                PALETTE_ITEMS
-                                    .iter()
-                                    .filter_map(|item| {
-                                        let title = i18n.t(item.title_key, item.title);
-                                        let subtitle = i18n.t(item.sub_key, item.subtitle);
-                                        let badge = i18n.t(item.badge_key, item.badge);
-                                        let matched = q.is_empty()
-                                            || title.to_ascii_lowercase().contains(&q)
-                                            || subtitle.to_ascii_lowercase().contains(&q)
-                                            || badge.to_ascii_lowercase().contains(&q)
-                                            || item.title.to_ascii_lowercase().contains(&q)
-                                            || item.subtitle.to_ascii_lowercase().contains(&q);
-                                        matched.then_some((item.id, title, subtitle, badge))
-                                    })
-                                    .map(|(id, title, subtitle, badge)| {
+                                let entries = palette_filtered.get();
+                                if entries.is_empty() {
+                                    let q = palette_query.get();
+                                    return view! {
+                                        <div style="padding:14px 12px;font-size:13px;color:var(--text-muted)">
+                                            {i18n.tf(
+                                                "tools.empty_title",
+                                                "No tools match \u{201c}{query}\u{201d}",
+                                                &[("query", q.trim())],
+                                            )}
+                                        </div>
+                                    }
+                                    .into_any();
+                                }
+                                let selected = palette_clamp(palette_index.get(), entries.len());
+                                entries
+                                    .into_iter()
+                                    .enumerate()
+                                    .map(|(idx, entry)| {
+                                        let id = entry.id;
                                         view! {
                                             <button
                                                 type="button"
-                                                class="tool-row"
+                                                id=format!("palette-item-{idx}")
+                                                role="option"
+                                                aria-selected=if idx == selected { "true" } else { "false" }
+                                                class=if idx == selected { "tool-row active" } else { "tool-row" }
                                                 style="display:flex;justify-content:space-between;align-items:center;padding:10px 12px;border-radius:8px"
+                                                on:mouseenter=move |_| set_palette_index.set(idx)
                                                 on:click=move |_| run_command(id)
                                             >
-                                                <div style="text-align:left">
-                                                    <div style="font-weight:600;font-size:13px">{title}</div>
-                                                    <div style="font-size:11px;color:var(--text-muted)">{subtitle}</div>
+                                                <div style="text-align:start">
+                                                    <div style="font-weight:600;font-size:13px">{entry.title}</div>
+                                                    <div style="font-size:11px;color:var(--text-muted)">{entry.subtitle}</div>
                                                 </div>
                                                 <span style="font-size:11px;padding:2px 8px;border-radius:999px;background:var(--bg-card);border:1px solid var(--border);color:var(--text-muted)">
-                                                    {badge}
+                                                    {entry.badge}
                                                 </span>
                                             </button>
                                         }
                                     })
                                     .collect_view()
+                                    .into_any()
                             }}
+                        </div>
+                        <div style="display:flex;gap:14px;padding-top:10px;margin-top:8px;border-top:1px solid var(--border);font-size:11px;color:var(--text-muted)">
+                            <span><kbd>"\u{2191}\u{2193}"</kbd></span>
+                            <span><kbd>"Enter"</kbd></span>
+                            <span><kbd>"Esc"</kbd></span>
                         </div>
                     </div>
                 </div>
@@ -2551,5 +2579,38 @@ pub fn App() -> impl IntoView {
                 </div>
             </Show>
         </div>
+    }
+}
+
+#[cfg(test)]
+mod palette_tests {
+    use super::{palette_clamp, palette_move};
+
+    #[test]
+    fn move_down_and_up() {
+        assert_eq!(palette_move(0, 5, 1), 1);
+        assert_eq!(palette_move(3, 5, 1), 4);
+        assert_eq!(palette_move(3, 5, -1), 2);
+    }
+
+    #[test]
+    fn move_wraps_at_both_ends() {
+        assert_eq!(palette_move(4, 5, 1), 0);
+        assert_eq!(palette_move(0, 5, -1), 4);
+    }
+
+    #[test]
+    fn move_in_empty_or_single_list() {
+        assert_eq!(palette_move(0, 0, 1), 0);
+        assert_eq!(palette_move(0, 0, -1), 0);
+        assert_eq!(palette_move(0, 1, 1), 0);
+        assert_eq!(palette_move(0, 1, -1), 0);
+    }
+
+    #[test]
+    fn clamp_keeps_highlight_inside_shrunk_list() {
+        assert_eq!(palette_clamp(3, 5), 3);
+        assert_eq!(palette_clamp(9, 5), 4);
+        assert_eq!(palette_clamp(9, 0), 0);
     }
 }
