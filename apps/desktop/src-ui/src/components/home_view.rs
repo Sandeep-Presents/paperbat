@@ -2,7 +2,7 @@ use crate::i18n::use_i18n;
 use crate::icons::*;
 use crate::tauri_api::{self, format_bytes};
 use crate::tool_registry::{
-    ALL_TOOLS_CATEGORIES, HomePrefs, default_pinned_vec, find_tool, is_default_pinned,
+    ALL_TOOLS_CATEGORIES, HomePrefs, default_pinned_vec, find_tool, is_default_pinned, tool_count,
 };
 use crate::types::RecentFileEntry;
 use leptos::prelude::*;
@@ -454,7 +454,7 @@ pub fn HomeView(
                     >
                         {svg_icon(IC_GRID, 15, "currentColor")}
                         <span>{move || i18n.t("nav.all_tools", "All tools")}</span>
-                        <span class="nav-item-badge">"37"</span>
+                        <span class="nav-item-badge">{tool_count()}</span>
                     </button>
 
                     <button

@@ -120,7 +120,7 @@ fn set_page_annots(
 
 /// List all non-link, non-widget, non-popup annotations (comments and drawings) across the PDF.
 pub fn list_annotations(input: &Path) -> Result<Vec<DocumentAnnotation>> {
-    let doc = Document::load(input)?;
+    let doc = crate::load::document(input)?;
     let pages = doc.get_pages();
     let mut out = Vec::new();
 
@@ -264,7 +264,7 @@ pub fn update_annotation(
     done: Option<bool>,
     output: &Path,
 ) -> Result<()> {
-    let mut doc = Document::load(input)?;
+    let mut doc = crate::load::document(input)?;
     let pages = doc.get_pages();
     let total = pages.len() as u32;
     let Some(&page_id) = pages.get(&page_1based) else {
@@ -327,7 +327,7 @@ pub fn delete_annotation(
     annot_index: usize,
     output: &Path,
 ) -> Result<()> {
-    let mut doc = Document::load(input)?;
+    let mut doc = crate::load::document(input)?;
     let pages = doc.get_pages();
     let total = pages.len() as u32;
     let Some(&page_id) = pages.get(&page_1based) else {
@@ -521,7 +521,7 @@ fn ensure_font(doc: &mut Document, page_id: ObjectId, bold: bool) -> Result<Stri
 
 /// Strip hidden document metadata (/Info dictionary and /Metadata XMP streams) for privacy/redaction hygiene.
 pub fn sanitize_metadata(input: &Path, output: &Path) -> Result<u32> {
-    let mut doc = Document::load(input)?;
+    let mut doc = crate::load::document(input)?;
     let mut stripped = 0u32;
 
     if let Some(info_ref) = doc.trailer.remove(b"Info") {
@@ -562,7 +562,7 @@ pub fn add_sticky_note(
             "Comment text cannot be empty".into(),
         ));
     }
-    let mut doc = Document::load(input)?;
+    let mut doc = crate::load::document(input)?;
     let pages = doc.get_pages();
     let total = pages.len() as u32;
     let Some(&page_id) = pages.get(&page_1based) else {
@@ -670,7 +670,7 @@ pub fn add_freehand_ink(
     if strokes.is_empty() {
         return Err(PdfError::InvalidInput("No ink strokes provided".into()));
     }
-    let mut doc = Document::load(input)?;
+    let mut doc = crate::load::document(input)?;
     let pages = doc.get_pages();
     let total = pages.len() as u32;
     let Some(&page_id) = pages.get(&page_1based) else {
@@ -763,7 +763,7 @@ pub fn crop_pages(
     pages: Option<&[u32]>,
     output: &Path,
 ) -> Result<u32> {
-    let mut doc = Document::load(input)?;
+    let mut doc = crate::load::document(input)?;
     let page_map = doc.get_pages();
     let target_set: Option<HashSet<u32>> = pages
         .filter(|p| !p.is_empty())
@@ -839,7 +839,7 @@ pub fn crop_page_to_rect(
         output,
     )?;
 
-    let mut doc = Document::load(output)?;
+    let mut doc = crate::load::document(output)?;
     let page_id = *doc
         .get_pages()
         .get(&1)
@@ -877,7 +877,7 @@ pub fn add_header_footer_bates(
     cfg: &HeaderFooterConfig,
     output: &Path,
 ) -> Result<u32> {
-    let mut doc = Document::load(input)?;
+    let mut doc = crate::load::document(input)?;
     let page_list: Vec<(u32, ObjectId)> = doc.get_pages().into_iter().collect();
     let total = page_list.len() as u32;
     let size = cfg.font_size.clamp(7.0, 20.0);
@@ -888,41 +888,82 @@ pub fn add_header_footer_bates(
 
         let mut content = begin_overlay(&doc, page_id)?;
 
-        let mut draw_line = |text: String, x: f32, y: f32| {
-            content.operations.push(Operation::new("BT", vec![]));
-            content.operations.push(Operation::new(
-                "rg",
-                vec![0.25.into(), 0.25.into(), 0.3.into()],
-            ));
-            content.operations.push(Operation::new(
+        let draw_ascii = |ops: &mut Vec<Operation>, text: String, x: f32, y: f32| {
+            ops.push(Operation::new("BT", vec![]));
+            ops.push(Operation::new("rg", vec![0.25.into(), 0.25.into(), 0.3.into()]));
+            ops.push(Operation::new(
                 "Tf",
                 vec![Object::Name(font.as_bytes().to_vec()), size.into()],
             ));
-            content
-                .operations
-                .push(Operation::new("Td", vec![x.into(), y.into()]));
-            content
-                .operations
-                .push(Operation::new("Tj", vec![winansi(text)]));
-            content.operations.push(Operation::new("ET", vec![]));
+            ops.push(Operation::new("Td", vec![x.into(), y.into()]));
+            ops.push(Operation::new("Tj", vec![winansi(text)]));
+            ops.push(Operation::new("ET", vec![]));
         };
+
+        let draw_smart =
+            |doc: &mut Document, ops: &mut Vec<Operation>, text: &str, left_x: f32, y: f32| -> Result<()> {
+                let needs_uni = crate::edit_in_place::encode_winansi_lines_strict(text).is_none()
+                    || crate::rtl::has_rtl_chars(text);
+                if needs_uni {
+                    let fb = crate::fonts::embed_unicode_fallback_text(
+                        doc,
+                        page_id,
+                        &[text],
+                        None,
+                        false,
+                        false,
+                    )?;
+                    let drawn_w = fb.line_widths_1000.first().copied().unwrap_or(0.0) / 1000.0 * size;
+                    let start_x = if crate::rtl::is_rtl_dominant(text) {
+                        (w - drawn_w - 36.0).max(18.0)
+                    } else {
+                        left_x
+                    };
+                    ops.push(Operation::new("BT", vec![]));
+                    ops.push(Operation::new("rg", vec![0.25.into(), 0.25.into(), 0.3.into()]));
+                    ops.push(Operation::new(
+                        "Tf",
+                        vec![Object::Name(fb.font_key.as_bytes().to_vec()), size.into()],
+                    ));
+                    if let Some(glyphs) = fb.lines.first() {
+                        for sg in glyphs {
+                            let gx = start_x + sg.x_offset_1000 / 1000.0 * size;
+                            ops.push(Operation::new(
+                                "Tm",
+                                vec![1.0.into(), 0.0.into(), 0.0.into(), 1.0.into(), gx.into(), y.into()],
+                            ));
+                            ops.push(Operation::new(
+                                "Tj",
+                                vec![Object::String(
+                                    sg.cid.to_be_bytes().to_vec(),
+                                    lopdf::StringFormat::Hexadecimal,
+                                )],
+                            ));
+                        }
+                    }
+                    ops.push(Operation::new("ET", vec![]));
+                } else {
+                    draw_ascii(ops, text.to_string(), left_x, y);
+                }
+                Ok(())
+            };
 
         if let Some(ref hdr) = cfg.header_text
             && !hdr.trim().is_empty()
         {
-            draw_line(hdr.trim().to_string(), 36.0, h - 26.0);
+            draw_smart(&mut doc, &mut content.operations, hdr.trim(), 36.0, h - 26.0)?;
         }
 
         if let Some(ref ftr) = cfg.footer_text
             && !ftr.trim().is_empty()
         {
-            draw_line(ftr.trim().to_string(), 36.0, 18.0);
+            draw_smart(&mut doc, &mut content.operations, ftr.trim(), 36.0, 18.0)?;
         }
 
         if cfg.include_page_numbers {
             let label = format!("Page {page_num} of {total}");
             let est_w = label.len() as f32 * size * 0.52;
-            draw_line(label, (w - est_w) * 0.5, 18.0);
+            draw_ascii(&mut content.operations, label, (w - est_w) * 0.5, 18.0);
         }
 
         if let Some(ref prefix) = cfg.bates_prefix
@@ -930,7 +971,13 @@ pub fn add_header_footer_bates(
         {
             let bates = format!("{}{:06}", prefix.trim(), cfg.bates_start + idx as u32);
             let est_w = bates.len() as f32 * size * 0.56;
-            draw_line(bates, w - est_w - 32.0, 18.0);
+            draw_smart(
+                &mut doc,
+                &mut content.operations,
+                &bates,
+                (w - est_w - 32.0).max(18.0),
+                18.0,
+            )?;
         }
 
         content.operations.push(Operation::new("Q", vec![]));
@@ -950,7 +997,7 @@ pub fn update_metadata(
     keywords: Option<&str>,
     output: &Path,
 ) -> Result<()> {
-    let mut doc = Document::load(input)?;
+    let mut doc = crate::load::document(input)?;
     let info_id = if let Ok(Object::Reference(id)) = doc.trailer.get(b"Info") {
         *id
     } else {
@@ -966,7 +1013,7 @@ pub fn update_metadata(
                 if trimmed.is_empty() {
                     d.remove(key);
                 } else {
-                    d.set(key, lopdf::text_string(trimmed));
+                    d.set(key, encode_pdf_text_string(trimmed));
                 }
             }
         };
@@ -982,8 +1029,8 @@ pub fn update_metadata(
 
 /// Visually and textually compare two PDFs on a given 1-based page (highlights changed pixels in magenta).
 pub fn compare_pdfs(path_a: &Path, path_b: &Path, page_1based: u32) -> Result<CompareReport> {
-    let doc_a = Document::load(path_a)?;
-    let doc_b = Document::load(path_b)?;
+    let doc_a = crate::load::document(path_a)?;
+    let doc_b = crate::load::document(path_b)?;
     let pages_a = doc_a.get_pages().len() as u32;
     let pages_b = doc_b.get_pages().len() as u32;
     let page = page_1based.clamp(1, pages_a.min(pages_b).max(1));
@@ -1071,7 +1118,7 @@ pub fn compare_pdfs(path_a: &Path, path_b: &Path, page_1based: u32) -> Result<Co
 
 /// 100% offline, zero-API extractive document summarizer in pure Rust (TF-weighted key sentences).
 pub fn summarize_pdf(path: &Path, max_points: usize) -> Result<PdfSummary> {
-    let doc = Document::load(path)?;
+    let doc = crate::load::document(path)?;
     let page_count = doc.get_pages().len() as u32;
     let raw = extract_text(path, None).unwrap_or_default();
     let words: Vec<&str> = raw.split_whitespace().collect();

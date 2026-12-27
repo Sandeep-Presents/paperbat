@@ -22,10 +22,11 @@
 //! estimated (no per-font width tables), and rotated text is grouped by
 //! its origin only.
 
-use crate::rtl::{fix_rtl_line, is_rtl_dominant};
+use crate::rtl::{fix_rtl_line, is_rtl_dominant, visual_to_logical};
 use lopdf::content::Content;
-use lopdf::{Document, Object, ObjectId};
-use std::collections::BTreeMap;
+use lopdf::{Dictionary, Document, Object, ObjectId};
+use std::collections::{BTreeMap, HashSet};
+use unicode_bidi::BidiClass;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct TextFragment {
@@ -36,6 +37,8 @@ pub struct TextFragment {
     /// Estimated advance width in points.
     pub width: f32,
     pub font_size: f32,
+    /// Explicit whitespace fragment retained for accurate RTL/LTR spacing.
+    pub is_space: bool,
 }
 
 type Matrix = [f32; 6]; // a b c d e f
@@ -85,23 +88,64 @@ fn decode_operands(
     }
 }
 
-/// Extract positioned text fragments from one page, in stream order.
-pub fn extract_page_fragments(doc: &Document, page_id: ObjectId) -> Vec<TextFragment> {
-    let Ok(fonts) = doc.get_page_fonts(page_id) else {
-        return Vec::new();
-    };
-    let encodings: BTreeMap<Vec<u8>, lopdf::Encoding> = fonts
-        .into_iter()
-        .filter_map(|(name, font)| font.get_font_encoding(doc).ok().map(|e| (name, e)))
-        .collect();
-    let content_data = doc.get_page_content(page_id);
-    let Ok(content) = Content::decode(&content_data) else {
-        return Vec::new();
-    };
+fn resolve_dict_ref<'a>(doc: &'a Document, obj: &'a Object) -> Option<&'a Dictionary> {
+    match obj {
+        Object::Dictionary(d) => Some(d),
+        Object::Reference(id) => doc.get_object(*id).ok().and_then(|o| o.as_dict().ok()),
+        _ => None,
+    }
+}
 
-    let mut fragments = Vec::new();
+fn merge_font_dicts(
+    doc: &Document,
+    resources: &Dictionary,
+    parent_fonts: &BTreeMap<Vec<u8>, Dictionary>,
+) -> BTreeMap<Vec<u8>, Dictionary> {
+    let mut fonts = parent_fonts.clone();
+    if let Ok(font_obj) = resources.get(b"Font")
+        && let Some(font_dict) = resolve_dict_ref(doc, font_obj)
+    {
+        for (name, val) in font_dict.iter() {
+            if let Some(fd) = resolve_dict_ref(doc, val) {
+                fonts.insert(name.clone(), fd.clone());
+            }
+        }
+    }
+    fonts
+}
+
+fn is_combining_or_format(ch: char) -> bool {
+    unicode_bidi::bidi_class(ch) == BidiClass::NSM || matches!(ch, '\u{200c}' | '\u{200d}')
+}
+
+fn is_single_grapheme(text: &str) -> bool {
+    text.chars().filter(|&c| !is_combining_or_format(c)).count() <= 1
+}
+
+#[allow(clippy::too_many_arguments)]
+fn extract_stream_fragments(
+    doc: &Document,
+    content_bytes: &[u8],
+    resources: &Dictionary,
+    initial_ctm: Matrix,
+    parent_fonts: &BTreeMap<Vec<u8>, Dictionary>,
+    visited_forms: &mut HashSet<ObjectId>,
+    depth: u8,
+    fragments: &mut Vec<TextFragment>,
+) {
+    if depth > 8 {
+        return;
+    }
+    let Ok(content) = Content::decode(content_bytes) else {
+        return;
+    };
+    let merged_fonts = merge_font_dicts(doc, resources, parent_fonts);
+    let encodings: BTreeMap<Vec<u8>, lopdf::Encoding> = merged_fonts
+        .iter()
+        .filter_map(|(name, fd)| fd.get_font_encoding(doc).ok().map(|e| (name.clone(), e)))
+        .collect();
     let mut ctm_stack: Vec<Matrix> = Vec::new();
-    let mut ctm = IDENTITY;
+    let mut ctm = initial_ctm;
     let mut tm = IDENTITY;
     let mut tlm = IDENTITY;
     let mut leading = 0.0f32;
@@ -127,15 +171,15 @@ pub fn extract_page_fragments(doc: &Document, page_id: ObjectId) -> Vec<TextFrag
                         + char_spacing * chars
                         + word_spacing * spaces)
                         * (h_scale / 100.0);
-                    if !text.trim().is_empty() {
-                        fragments.push(TextFragment {
-                            text,
-                            x: origin[4],
-                            y: origin[5],
-                            width: advance.abs() * scale_x,
-                            font_size: font_size * scale_x,
-                        });
-                    }
+                    let is_space = text.trim().is_empty();
+                    fragments.push(TextFragment {
+                        text,
+                        x: origin[4],
+                        y: origin[5],
+                        width: advance.abs() * scale_x,
+                        font_size: font_size * scale_x,
+                        is_space,
+                    });
                     tm = multiply(translate(advance, 0.0), tm);
                 }
             }
@@ -161,6 +205,69 @@ pub fn extract_page_fragments(doc: &Document, page_id: ObjectId) -> Vec<TextFrag
                     num(ops.get(5)),
                 ];
                 ctm = multiply(m, ctm);
+            }
+            "Do" => {
+                if let Some(name) = ops.first().and_then(|o| o.as_name().ok())
+                    && let Ok(xobj_entry) = resources.get(b"XObject")
+                    && let Some(xobjs) = resolve_dict_ref(doc, xobj_entry)
+                    && let Ok(ref_obj) = xobjs.get(name)
+                    && let Ok(obj_id) = ref_obj.as_reference()
+                    && visited_forms.insert(obj_id)
+                {
+                    if let Ok(Object::Stream(stream)) = doc.get_object(obj_id) {
+                        let is_form = stream
+                            .dict
+                            .get(b"Subtype")
+                            .ok()
+                            .and_then(|o| o.as_name().ok())
+                            == Some(b"Form");
+                        if is_form {
+                            let form_mat = stream
+                                .dict
+                                .get(b"Matrix")
+                                .ok()
+                                .and_then(|m| match m {
+                                    Object::Array(arr) => Some(arr),
+                                    Object::Reference(id) => {
+                                        doc.get_object(*id).ok().and_then(|o| o.as_array().ok())
+                                    }
+                                    _ => None,
+                                })
+                                .filter(|arr| arr.len() >= 6)
+                                .map(|arr| {
+                                    [
+                                        num(arr.first()),
+                                        num(arr.get(1)),
+                                        num(arr.get(2)),
+                                        num(arr.get(3)),
+                                        num(arr.get(4)),
+                                        num(arr.get(5)),
+                                    ]
+                                })
+                                .unwrap_or(IDENTITY);
+                            let form_res = stream
+                                .dict
+                                .get(b"Resources")
+                                .ok()
+                                .and_then(|r| resolve_dict_ref(doc, r))
+                                .cloned()
+                                .unwrap_or_else(|| resources.clone());
+                            if let Ok(decoded) = stream.decompressed_content() {
+                                extract_stream_fragments(
+                                    doc,
+                                    &decoded,
+                                    &form_res,
+                                    multiply(form_mat, ctm),
+                                    &merged_fonts,
+                                    visited_forms,
+                                    depth + 1,
+                                    fragments,
+                                );
+                            }
+                        }
+                    }
+                    visited_forms.remove(&obj_id);
+                }
             }
             "BT" => {
                 tm = IDENTITY;
@@ -217,51 +324,239 @@ pub fn extract_page_fragments(doc: &Document, page_id: ObjectId) -> Vec<TextFrag
             _ => {}
         }
     }
+}
+
+/// Extract positioned text fragments from one page, in stream order.
+pub fn extract_page_fragments(doc: &Document, page_id: ObjectId) -> Vec<TextFragment> {
+    let resources = crate::edit_in_place::page_resources(doc, page_id);
+    let content_data = doc.get_page_content(page_id);
+    let base_fonts = BTreeMap::new();
+    let mut visited_forms = HashSet::new();
+    let mut fragments = Vec::new();
+    extract_stream_fragments(
+        doc,
+        &content_data,
+        &resources,
+        IDENTITY,
+        &base_fonts,
+        &mut visited_forms,
+        0,
+        &mut fragments,
+    );
     fragments
 }
 
+fn push_visual_rtl_frag(out: &mut String, text: &str) {
+    if text.chars().count() > 1
+        && (crate::rtl::has_rtl_chars(text) || text.contains('\u{200c}') || text.contains('\u{200d}'))
+    {
+        // Multi-codepoint /ToUnicode sequences on a single glyph (such as ZWNJ attached
+        // to the preceding Persian letter or a Lam-Alef ligature) are already in logical
+        // order; reverse them before visual_to_logical reverses the line back to logical.
+        out.extend(text.chars().rev());
+    } else {
+        out.push_str(text);
+    }
+}
+
 fn assemble_line(mut frags: Vec<&TextFragment>) -> String {
-    let joined: String = frags.iter().map(|f| f.text.as_str()).collect();
+    let non_space: Vec<&TextFragment> = frags.iter().copied().filter(|f| !f.is_space).collect();
+    if non_space.is_empty() {
+        return String::new();
+    }
+    let joined: String = non_space.iter().map(|f| f.text.as_str()).collect();
+    let has_rtl = crate::rtl::has_rtl_chars(&joined);
     let rtl = is_rtl_dominant(&joined);
-    frags.sort_by(|a, b| {
+    let non_space_len = non_space.len();
+    let single_glyph = non_space_len > 1 && non_space.iter().all(|f| is_single_grapheme(&f.text));
+
+    // Glyph-level RTL fragments sorted in visual left-to-right order can be
+    // converted directly from visual to logical order without heuristic flips.
+    if rtl && single_glyph {
+        frags.sort_by(|a, b| a.x.partial_cmp(&b.x).unwrap_or(std::cmp::Ordering::Equal));
+        let has_explicit_space = frags.iter().any(|f| f.is_space);
+        let mut line = String::new();
+        let mut prev: Option<&TextFragment> = None;
+        for frag in frags {
+            if frag.is_space {
+                if !line.is_empty() && !line.ends_with(' ') {
+                    line.push(' ');
+                }
+                continue;
+            }
+            if let Some(p) = prev {
+                let gap = frag.x - (p.x + p.width);
+                let size = frag.font_size.max(1.0);
+                if gap > size * 2.5 {
+                    if !line.ends_with(' ') {
+                        line.push(' ');
+                    }
+                    line.push_str("| ");
+                } else if !line.ends_with(' ') && !frag.text.starts_with(' ') {
+                    let boundary_space = !has_explicit_space
+                        && line.chars().last().is_some_and(|a| {
+                            frag.text.chars().next().is_some_and(|b| {
+                                (a.is_alphabetic() && b.is_ascii_digit())
+                                    || (a.is_ascii_digit() && b.is_alphabetic())
+                            })
+                        });
+                    let space_thresh = if has_explicit_space { 0.85 } else { 0.35 };
+                    if gap > size * space_thresh || boundary_space {
+                        line.push(' ');
+                    }
+                }
+            }
+            push_visual_rtl_frag(&mut line, &frag.text);
+            prev = Some(frag);
+        }
+        return visual_to_logical(line.trim());
+    }
+
+    // LTR-dominant line containing embedded single-glyph RTL fragments (e.g. "Invoice: فاتورة ٢٠٢٦"):
+    // keep LTR order globally, and convert each contiguous visual RTL+digit cluster back to logical.
+    if !rtl && has_rtl && non_space_len > 1 {
+        frags.sort_by(|a, b| a.x.partial_cmp(&b.x).unwrap_or(std::cmp::Ordering::Equal));
+        let is_rtl_or_num_frag = |f: &TextFragment| {
+            let t = f.text.trim();
+            !t.is_empty()
+                && (crate::rtl::has_rtl_chars(t)
+                    || t.chars().all(|c| {
+                        ('\u{0660}'..='\u{0669}').contains(&c)
+                            || ('\u{06f0}'..='\u{06f9}').contains(&c)
+                    }))
+        };
+        let mut line = String::new();
+        let mut i = 0;
+        let mut prev_vis: Option<&TextFragment> = None;
+        while i < frags.len() {
+            if frags[i].is_space {
+                if !line.is_empty() && !line.ends_with(' ') {
+                    line.push(' ');
+                }
+                i += 1;
+                continue;
+            }
+            if is_rtl_or_num_frag(frags[i]) && is_single_grapheme(&frags[i].text) {
+                let start = i;
+                let mut end = i;
+                let mut saw_rtl = crate::rtl::has_rtl_chars(&frags[i].text);
+                let mut j = i + 1;
+                while j < frags.len() {
+                    if frags[j].is_space {
+                        // Bridge spaces strictly inside the RTL+digit run.
+                        let next_in_run = frags[j + 1..]
+                            .iter()
+                            .find(|f| !f.is_space)
+                            .is_some_and(|f| is_rtl_or_num_frag(f) && is_single_grapheme(&f.text));
+                        if next_in_run {
+                            j += 1;
+                            continue;
+                        }
+                        break;
+                    }
+                    if is_rtl_or_num_frag(frags[j]) && is_single_grapheme(&frags[j].text) {
+                        if crate::rtl::has_rtl_chars(&frags[j].text) {
+                            saw_rtl = true;
+                        }
+                        j += 1;
+                        end = j;
+                    } else {
+                        break;
+                    }
+                }
+                if saw_rtl && end > start {
+                    if let Some(p) = prev_vis {
+                        let gap = frags[start].x - (p.x + p.width);
+                        let size = frags[start].font_size.max(1.0);
+                        if !line.is_empty() && !line.ends_with(' ') && gap > size * 0.18 {
+                            line.push(' ');
+                        }
+                    }
+                    let run_has_space = frags[start..end].iter().any(|rf| rf.is_space);
+                    let run_space_thresh = if run_has_space { 0.85 } else { 0.35 };
+                    let mut run_buf = String::new();
+                    let mut run_prev: Option<&TextFragment> = None;
+                    for rf in &frags[start..end] {
+                        if rf.is_space {
+                            if !run_buf.is_empty() && !run_buf.ends_with(' ') {
+                                run_buf.push(' ');
+                            }
+                            continue;
+                        }
+                        if let Some(rp) = run_prev {
+                            let gap = rf.x - (rp.x + rp.width);
+                            let size = rf.font_size.max(1.0);
+                            if !run_buf.ends_with(' ') && gap > size * run_space_thresh {
+                                run_buf.push(' ');
+                            }
+                        }
+                        push_visual_rtl_frag(&mut run_buf, &rf.text);
+                        run_prev = Some(rf);
+                    }
+                    line.push_str(&visual_to_logical(run_buf.trim()));
+                    prev_vis = run_prev;
+                    i = end;
+                    continue;
+                }
+            }
+            let frag = frags[i];
+            if let Some(p) = prev_vis {
+                let gap = frag.x - (p.x + p.width);
+                let size = frag.font_size.max(1.0);
+                if gap > size * 2.5 {
+                    if !line.ends_with(' ') {
+                        line.push(' ');
+                    }
+                    line.push_str("| ");
+                } else if !line.ends_with(' ')
+                    && !frag.text.starts_with(' ')
+                    && gap > size * 0.4
+                {
+                    line.push(' ');
+                }
+            }
+            line.push_str(&fix_rtl_line(frag.text.trim()));
+            prev_vis = Some(frag);
+            i += 1;
+        }
+        return line.trim().to_string();
+    }
+
+    let mut ordered = non_space;
+    ordered.sort_by(|a, b| {
         if rtl {
             b.x.partial_cmp(&a.x).unwrap_or(std::cmp::Ordering::Equal)
         } else {
             a.x.partial_cmp(&b.x).unwrap_or(std::cmp::Ordering::Equal)
         }
     });
-    let frags_len = frags.len();
-    // Glyph-level fragments (average <= 2 chars) carry no word boundaries:
-    // the assembled line is one visual string and must be repaired whole.
-    let glyph_level = frags_len > 1
-        && frags.iter().map(|f| f.text.chars().count()).sum::<usize>() <= frags_len * 2;
-    if rtl && glyph_level {
-        // Digit and Latin glyphs are positioned left-to-right even inside
-        // an RTL line; the descending sort reversed them, so flip those
-        // runs back.
-        let ltr_glyph = |f: &TextFragment| {
+    if rtl && non_space_len > 1 {
+        let ltr_frag = |f: &TextFragment| {
             !f.text.trim().is_empty()
-                && f.text
-                    .chars()
-                    .all(|c| c.is_ascii_alphanumeric() || ('\u{0660}'..='\u{0669}').contains(&c)
-                        || ('\u{06f0}'..='\u{06f9}').contains(&c) || ".,:/-".contains(c))
+                && f.text.chars().all(|c| {
+                    c.is_ascii_alphanumeric()
+                        || ('\u{0660}'..='\u{0669}').contains(&c)
+                        || ('\u{06f0}'..='\u{06f9}').contains(&c)
+                        || ".,:/- ".contains(c)
+                })
         };
         let mut i = 0;
-        while i < frags.len() {
-            if ltr_glyph(frags[i]) {
+        while i < ordered.len() {
+            if ltr_frag(ordered[i]) {
                 let start = i;
-                while i < frags.len() && ltr_glyph(frags[i]) {
+                while i < ordered.len() && ltr_frag(ordered[i]) {
                     i += 1;
                 }
-                frags[start..i].reverse();
+                ordered[start..i].reverse();
             } else {
                 i += 1;
             }
         }
     }
+
     let mut line = String::new();
     let mut prev: Option<&TextFragment> = None;
-    for frag in frags {
+    for frag in ordered {
         if let Some(p) = prev {
             let gap = if rtl {
                 p.x - (frag.x + frag.width)
@@ -275,32 +570,25 @@ fn assemble_line(mut frags: Vec<&TextFragment>) -> String {
                 }
                 line.push_str("| ");
             } else if !line.ends_with(' ') && !frag.text.starts_with(' ') {
-                // Estimated widths can hide a real gap; a script change at
-                // the boundary (Arabic <-> digit/Latin) implies a space.
                 let boundary_space = line.chars().last().is_some_and(|a| {
                     frag.text.chars().next().is_some_and(|b| {
                         (a.is_alphabetic() && b.is_ascii_digit())
                             || (a.is_ascii_digit() && b.is_alphabetic())
                     })
                 });
-                if gap > size * if glyph_level { 0.18 } else { 0.4 } || boundary_space {
+                if gap > size * 0.4 || boundary_space {
                     line.push(' ');
                 }
             }
         }
-        // Multi-fragment lines: fragments are already in reading order by
-        // position, so repair each fragment on its own (visual word ->
-        // logical word) without flipping the assembled line again.
-        // Single-fragment lines carry the whole visual line and are
-        // repaired as a unit, which also keeps embedded numbers intact.
-        if frags_len > 1 && !glyph_level {
+        if non_space_len > 1 {
             line.push_str(&fix_rtl_line(frag.text.trim()));
         } else {
             line.push_str(&frag.text);
         }
         prev = Some(frag);
     }
-    if frags_len > 1 && !glyph_level {
+    if non_space_len > 1 {
         line.trim().to_string()
     } else {
         fix_rtl_line(line.trim())
@@ -330,8 +618,8 @@ fn fragments_to_lines(fragments: &[TextFragment]) -> Vec<String> {
 /// no fragment crosses, with long lines on both sides. Table cells are
 /// short and deliberately do not qualify.
 fn column_split(fragments: &[TextFragment]) -> Option<f32> {
-    let mut intervals: Vec<(f32, f32)> =
-        fragments.iter().map(|f| (f.x, f.x + f.width)).collect();
+    let visible: Vec<&TextFragment> = fragments.iter().filter(|f| !f.is_space).collect();
+    let mut intervals: Vec<(f32, f32)> = visible.iter().map(|f| (f.x, f.x + f.width)).collect();
     intervals.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
     let mut merged: Vec<(f32, f32)> = Vec::new();
     for (x0, x1) in intervals {
@@ -348,8 +636,9 @@ fn column_split(fragments: &[TextFragment]) -> Option<f32> {
         }
     }
     let (_, split_x) = best?;
-    let (left, right): (Vec<_>, Vec<_>) =
-        fragments.iter().partition(|f| f.x + f.width / 2.0 < split_x);
+    let (left, right): (Vec<_>, Vec<_>) = visible
+        .into_iter()
+        .partition(|f| f.x + f.width / 2.0 < split_x);
     let long_lines = |side: &[&TextFragment]| {
         side.iter()
             .filter(|f| f.width > 80.0 || f.text.chars().count() > 20)
@@ -425,6 +714,7 @@ mod tests {
             y,
             width: text.chars().count() as f32 * 6.0,
             font_size: 12.0,
+            is_space: text.trim().is_empty(),
         }
     }
 
@@ -470,5 +760,32 @@ mod tests {
         assert_eq!(lines.len(), 8);
         assert!(lines[..4].iter().all(|l| l.contains("الأيمن")), "{text}");
         assert!(lines[4..].iter().all(|l| l.contains("الأيسر")), "{text}");
+    }
+
+    #[test]
+    fn single_glyph_rtl_presentation_forms_do_not_double_flip() {
+        // Visual order left-to-right for "کتاب": ب(FE8F) ا(FE8E) ت(FE98) ک(FEDB)
+        let frags = vec![
+            frag("\u{fedb}", 218.0, 720.0),
+            frag("\u{fe98}", 212.0, 720.0),
+            frag("\u{fe8e}", 206.0, 720.0),
+            frag("\u{fe8f}", 200.0, 720.0),
+        ];
+        assert_eq!(fragments_to_text(&frags), "كتاب");
+    }
+
+    #[test]
+    fn single_glyph_persian_with_explicit_spaces_and_digits() {
+        // Logical: "سلام دنیا ۱۴۰۵"
+        // Visual left-to-right: ۱ ۴ ۰ ۵ [space] ا ی ن د [space] م ل ا س
+        let mut x = 100.0;
+        let mut frags = Vec::new();
+        for ch in [
+            "۱", "۴", "۰", "۵", " ", "ا", "ی", "ن", "د", " ", "م", "ا", "ل", "س",
+        ] {
+            frags.push(frag(ch, x, 720.0));
+            x += 6.0;
+        }
+        assert_eq!(fragments_to_text(&frags), "سلام دنیا ۱۴۰۵");
     }
 }

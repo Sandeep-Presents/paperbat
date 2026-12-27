@@ -15,7 +15,8 @@ use pdf_core::{
     AddTextOptions, AppearanceLabels, BookmarkItem, CertSignOptions, CompressOptions,
     CompressPreset, CompressionReport, CropMargins, DocumentAnnotation, FormFieldInfo,
     HeaderFooterConfig, ImageExportFormat, NewIdentity, NormPoint, NormalizedRect, OcrResult,
-    OcrStatus, PageEditableContent, PageTransform, PdfError, PdfMetadata, PdfRenderCache,
+    OcrRunOptions, OcrStatus, PageEditableContent, PageTransform, PdfError, PdfMetadata,
+    PdfRenderCache,
     PdfSummary,
     PreflightReport, RgbColor, SearchHit, SignatureExtractOptions, SignatureInfo, SigningIdentity,
     SigningIdentityInfo, SigningTime, SystemFontFamily, TemplateKind, TextEditStyle,
@@ -28,12 +29,12 @@ use pdf_core::{
     extract_signature_image, extract_text, fill_form_fields, find_and_replace_text, images_to_pdf,
     insert_blank_page, insert_file_pages_after, insert_image_on_page, inspect_page_elements,
     inspect_pdf, inspect_pdf_unlocked, inspect_signatures, list_annotations, list_bookmarks, list_form_fields,
-    list_system_fonts, merge_pdfs, ocr_pdf, ocr_status, parse_page_ranges, preflight_audit,
+    list_system_fonts, merge_pdfs, ocr_pdf_with_progress, ocr_status, parse_page_ranges, preflight_audit,
     protect_pdf,
     read_image_preview_png, reorder_and_transform, replace_pdf_image,
     sanitize_metadata, search_text, sign_pdf_with_certificate, split_pdf,
-    stamp_signature_png_pages, summarize_pdf, unlock_pdf, update_annotation, update_metadata,
-    write_identity_file,
+    split_pdf_by_bookmarks, stamp_signature_png_pages, summarize_pdf, unlock_pdf,
+    update_annotation, update_metadata, write_identity_file,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -902,23 +903,46 @@ async fn cmd_ocr_status() -> Result<OcrStatus, String> {
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 async fn cmd_ocr_pdf(
+    app: tauri::AppHandle,
     input: String,
     output: Option<String>,
     pages: Option<Vec<u32>>,
     lang: String,
     dpi: u32,
     engine: String,
+    force: Option<bool>,
+    models_dir: Option<String>,
 ) -> Result<OcrResult, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let out_pb = output.map(PathBuf::from);
-        ocr_pdf(
+        let models_pb = models_dir
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .map(PathBuf::from);
+        let opts = OcrRunOptions {
+            pages: pages.as_deref(),
+            lang: &lang,
+            dpi,
+            engine: &engine,
+            force: force.unwrap_or(false),
+            models_dir: models_pb.as_deref(),
+        };
+        ocr_pdf_with_progress(
             &PathBuf::from(input),
             out_pb.as_deref(),
-            pages.as_deref(),
-            &lang,
-            dpi,
-            &engine,
+            &opts,
+            |done, total, eng| {
+                let _ = app.emit(
+                    "ocr-progress",
+                    serde_json::json!({
+                        "page": done,
+                        "total": total,
+                        "engine": eng,
+                    }),
+                );
+            },
         )
     })
     .await
@@ -1286,6 +1310,43 @@ async fn cmd_burst_pdf(
             files
                 .into_iter()
                 .map(|p| p.to_string_lossy().to_string())
+                .collect(),
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())
+}
+
+#[derive(serde::Serialize)]
+struct BookmarkSplitFileDto {
+    title: String,
+    start_page: u32,
+    end_page: u32,
+    path: String,
+}
+
+#[tauri::command]
+async fn cmd_split_pdf_by_bookmarks(
+    input: String,
+    max_depth: u32,
+    output_dir: String,
+) -> Result<Vec<BookmarkSplitFileDto>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let files = split_pdf_by_bookmarks(
+            &PathBuf::from(input),
+            max_depth,
+            &PathBuf::from(output_dir),
+        )?;
+        Ok::<_, pdf_core::PdfError>(
+            files
+                .into_iter()
+                .map(|f| BookmarkSplitFileDto {
+                    title: f.title,
+                    start_page: f.start_page,
+                    end_page: f.end_page,
+                    path: f.path.to_string_lossy().to_string(),
+                })
                 .collect(),
         )
     })
@@ -1918,6 +1979,7 @@ pub fn run() {
             scanner::cmd_scan_to_pdf,
             scanner::cmd_scan_insert_page,
             cmd_burst_pdf,
+            cmd_split_pdf_by_bookmarks,
             cmd_insert_image_on_page,
             cmd_clipboard_image,
             cmd_read_image_preview,

@@ -10,7 +10,9 @@ pub mod fonts;
 pub mod forms_bookmarks;
 pub mod inspect;
 pub mod layout;
+mod load;
 pub mod ocr;
+pub mod ocr_ppocr;
 pub mod organize;
 mod page;
 pub mod pro_tools;
@@ -112,21 +114,29 @@ pub use edit_in_place::{
 pub use export_docs::{export_to_docx, export_to_html, export_to_markdown};
 pub use fonts::{SystemFontFamily, list_system_fonts};
 pub use forms_bookmarks::{
-    BookmarkItem, FormFieldInfo, PreflightReport, burst_pdf, fill_form_fields, insert_blank_page,
-    insert_image_on_page, list_bookmarks, list_form_fields, preflight_audit,
-    read_image_preview_png,
+    BookmarkItem, BookmarkSplitFile, FormFieldInfo, PreflightReport, burst_pdf, fill_form_fields,
+    insert_blank_page, insert_image_on_page, list_bookmarks, list_form_fields, preflight_audit,
+    read_image_preview_png, split_pdf_by_bookmarks,
 };
 pub use inspect::{
     PageInfo, PdfMetadata, SearchHit, extract_text, inspect_pdf, inspect_pdf_unlocked,
     requires_password, search_text, unlock_pdf,
 };
-pub use ocr::{
-    DETECTION_MODEL_FILE, OCRS_MODELS_URL, OcrPageResult, OcrResult, OcrRunOptions, OcrStatus,
-    OcrWord, RECOGNITION_MODEL_FILE, ocr_pdf, ocr_pdf_with_options, ocr_status,
-    parse_tesseract_tsv, parse_windows_ocr_json, resolve_ocrs_models_dir,
-};
 #[cfg(feature = "ocr")]
 pub use ocr::OcrsEngine;
+pub use ocr::{
+    DETECTION_MODEL_FILE, OCRS_MODELS_URL, OcrEngineLanguages, OcrPageResult, OcrResult,
+    OcrRunOptions, OcrStatus, OcrWord, RECOGNITION_MODEL_FILE, ocr_engine_supports_language,
+    ocr_pdf, ocr_pdf_with_options, ocr_pdf_with_progress, ocr_status, ocr_status_with_models_dir,
+    parse_tesseract_langs, parse_tesseract_tsv, parse_windows_ocr_json, parse_windows_ocr_langs,
+    resolve_ocrs_models_dir, resolve_tesseract_language,
+};
+#[cfg(feature = "ocr")]
+pub use ocr_ppocr::PpOcrEngine;
+pub use ocr_ppocr::{
+    PPOCR_ARABIC_REC_MODEL_FILE, PPOCR_DET_MODEL_FILE, PPOCR_MODELS_URL, PPOCR_ORI_MODEL_FILE,
+    PPOCR_PACK_SHA256, has_ppocr_arabic_pack, ppocr_supports_lang, resolve_ppocr_models_dir,
+};
 pub use organize::{
     PageTransform, insert_file_pages_after, merge_pdfs, parse_page_ranges, reorder_and_transform,
     rotate_pages, split_pdf,

@@ -120,7 +120,7 @@ pub fn add_text_annotation_rich(
     if text.trim().is_empty() {
         return Err(PdfError::InvalidInput("Text cannot be empty".into()));
     }
-    let mut doc = Document::load(input)?;
+    let mut doc = crate::load::document(input)?;
     let pages = doc.get_pages();
     let total = pages.len() as u32;
     let Some(&page_id) = pages.get(&page_1based) else {
@@ -130,10 +130,28 @@ pub fn add_text_annotation_rich(
         });
     };
 
+    let needs_unicode = crate::edit_in_place::encode_winansi_lines_strict(text).is_none()
+        || crate::rtl::has_rtl_chars(text);
     let mut embedded_widths: Option<[u16; 256]> = None;
-    let (font_name, fam) = if matches!(font_family, "sans" | "serif" | "mono")
-        || font_family.is_empty()
-    {
+    let mut unicode_fallback: Option<crate::fonts::UnicodeFontFallback> = None;
+    let (font_name, fam) = if needs_unicode {
+        let raw_lines: Vec<&str> = text.split('\n').map(|s| s.trim_end_matches('\r')).collect();
+        let pref = (!font_family.is_empty()
+            && !matches!(font_family, "sans" | "serif" | "mono" | "original"))
+        .then_some(font_family);
+        let fb = crate::fonts::embed_unicode_fallback_text(
+            &mut doc,
+            page_id,
+            &raw_lines,
+            pref,
+            bold,
+            italic,
+        )?;
+        let fk = fb.font_key.clone();
+        let ff = fb.font_family.clone();
+        unicode_fallback = Some(fb);
+        (fk, ff)
+    } else if matches!(font_family, "sans" | "serif" | "mono") || font_family.is_empty() {
         let f = match font_family {
             "serif" => "serif",
             "mono" => "mono",
@@ -171,43 +189,58 @@ pub fn add_text_annotation_rich(
     };
     let x_pt = x_norm.clamp(0.0, 0.98) * page_w;
     let y_pt = (page_h - (y_norm.clamp(0.0, 0.98) * page_h) - eff_size * 0.90).max(8.0);
-    let align = options.align.as_deref().unwrap_or("left");
+    let align = options
+        .align
+        .as_deref()
+        .unwrap_or_else(|| {
+            if crate::rtl::is_rtl_dominant(text) {
+                "right"
+            } else {
+                "left"
+            }
+        });
     let (px, anchor_x1) = match align {
         "center" => (x_pt, x_pt),
-        "right" => (0.0, x_pt),
+        "right" => (0.0, x_pt.max(page_w * 0.08)),
         "justify" => (x_pt, (page_w - 24.0).max(x_pt + 120.0)),
         _ => (x_pt, page_w),
     };
 
     let mut content = begin_overlay(&doc, page_id)?;
-    crate::edit_in_place::append_replacement_text_ops(
-        &mut content.operations,
-        &crate::edit_in_place::ReplacementRenderParams {
-            font_key: &font_name,
-            font_family: &fam,
-            bold,
-            embedded_widths: embedded_widths.as_ref(),
-            size,
-            px,
-            py: y_pt,
-            anchor_x1,
-            page_bounds_x: (0.0, page_w),
-            align,
-            angle_deg: 0.0,
-            color: color.clamp(),
-            highlight_color: options.highlight_color,
-            underline,
-            strikethrough,
-            script: options.script.as_deref().unwrap_or("normal"),
-            letter_spacing: options.letter_spacing,
-            line_height: if options.line_height > 0.05 {
-                options.line_height
-            } else {
-                1.28
-            },
-            new_text: text,
+    let render_params = crate::edit_in_place::ReplacementRenderParams {
+        font_key: &font_name,
+        font_family: &fam,
+        bold,
+        embedded_widths: embedded_widths.as_ref(),
+        size,
+        px,
+        py: y_pt,
+        anchor_x1,
+        page_bounds_x: (0.0, page_w),
+        align,
+        angle_deg: 0.0,
+        color: color.clamp(),
+        highlight_color: options.highlight_color,
+        underline,
+        strikethrough,
+        script: options.script.as_deref().unwrap_or("normal"),
+        letter_spacing: options.letter_spacing,
+        line_height: if options.line_height > 0.05 {
+            options.line_height
+        } else {
+            1.28
         },
-    );
+        new_text: text,
+    };
+    if let Some(fb) = unicode_fallback.as_ref() {
+        crate::edit_in_place::append_unicode_fallback_ops(
+            &mut content.operations,
+            &render_params,
+            fb,
+        );
+    } else {
+        crate::edit_in_place::append_replacement_text_ops(&mut content.operations, &render_params);
+    }
     content.operations.push(Operation::new("Q", vec![]));
 
     doc.change_page_content(page_id, content.encode()?)?;
@@ -287,7 +320,7 @@ pub fn add_highlight_rect(
     color: RgbColor,
     output: &Path,
 ) -> Result<()> {
-    let mut doc = Document::load(input)?;
+    let mut doc = crate::load::document(input)?;
     let pages = doc.get_pages();
     let total = pages.len() as u32;
     let Some(&page_id) = pages.get(&page_1based) else {
@@ -453,7 +486,7 @@ pub fn add_stamp(
     if clean.is_empty() {
         return Err(PdfError::InvalidInput("Stamp label cannot be empty".into()));
     }
-    let mut doc = Document::load(input)?;
+    let mut doc = crate::load::document(input)?;
     let pages = doc.get_pages();
     let total = pages.len() as u32;
     let Some(&page_id) = pages.get(&page_1based) else {
@@ -496,10 +529,31 @@ pub fn add_stamp(
     let inner_hw = (hw - inset).max(6.0);
     let inner_hh = (hh - inset).max(4.0);
     let max_text_w = inner_hw * 1.58;
-    let char_count = clean.chars().count().max(1) as f32;
-    let max_font_by_w = max_text_w / (char_count * 0.68);
-    let font_size = (h_pt * 0.44).min(max_font_by_w).clamp(5.0, 36.0);
-    let est_text_w = char_count * font_size * 0.64;
+    let stamp_unicode = crate::edit_in_place::encode_winansi_lines_strict(&clean).is_none()
+        || crate::rtl::has_rtl_chars(&clean);
+    let stamp_fb = if stamp_unicode {
+        Some(crate::fonts::embed_unicode_fallback_text(
+            &mut doc,
+            page_id,
+            &[clean.as_str()],
+            None,
+            true,
+            false,
+        )?)
+    } else {
+        None
+    };
+    let (font_size, est_text_w) = if let Some(ref fb) = stamp_fb {
+        let unit_w = (fb.line_widths_1000.first().copied().unwrap_or(500.0) / 1000.0).max(0.2);
+        let max_font_by_w = max_text_w / unit_w;
+        let fs = (h_pt * 0.44).min(max_font_by_w).clamp(5.0, 36.0);
+        (fs, unit_w * fs)
+    } else {
+        let char_count = clean.chars().count().max(1) as f32;
+        let max_font_by_w = max_text_w / (char_count * 0.68);
+        let fs = (h_pt * 0.44).min(max_font_by_w).clamp(5.0, 36.0);
+        (fs, char_count * fs * 0.64)
+    };
     let text_x = -est_text_w * 0.5;
     let text_y = if show_band {
         -font_size * 0.14
@@ -594,16 +648,49 @@ pub fn add_stamp(
 
     // 3. Bold uppercase main stamp label
     ops.push(Operation::new("BT", vec![]));
-    ops.push(Operation::new(
-        "Tf",
-        vec![
-            Object::Name(font_bold.as_bytes().to_vec()),
-            font_size.into(),
-        ],
-    ));
-    ops.push(Operation::new("Tc", vec![0.5.into()]));
-    ops.push(Operation::new("Td", vec![text_x.into(), text_y.into()]));
-    ops.push(Operation::new("Tj", vec![winansi(clean)]));
+    if let Some(ref fb) = stamp_fb {
+        ops.push(Operation::new(
+            "Tf",
+            vec![
+                Object::Name(fb.font_key.as_bytes().to_vec()),
+                font_size.into(),
+            ],
+        ));
+        if let Some(glyphs) = fb.lines.first() {
+            for sg in glyphs {
+                let gx = text_x + sg.x_offset_1000 / 1000.0 * font_size;
+                ops.push(Operation::new(
+                    "Tm",
+                    vec![
+                        1.0.into(),
+                        0.0.into(),
+                        0.0.into(),
+                        1.0.into(),
+                        gx.into(),
+                        text_y.into(),
+                    ],
+                ));
+                ops.push(Operation::new(
+                    "Tj",
+                    vec![Object::String(
+                        sg.cid.to_be_bytes().to_vec(),
+                        lopdf::StringFormat::Hexadecimal,
+                    )],
+                ));
+            }
+        }
+    } else {
+        ops.push(Operation::new(
+            "Tf",
+            vec![
+                Object::Name(font_bold.as_bytes().to_vec()),
+                font_size.into(),
+            ],
+        ));
+        ops.push(Operation::new("Tc", vec![0.5.into()]));
+        ops.push(Operation::new("Td", vec![text_x.into(), text_y.into()]));
+        ops.push(Operation::new("Tj", vec![winansi(clean)]));
+    }
     ops.push(Operation::new("ET", vec![]));
 
     if show_band {
@@ -667,7 +754,7 @@ pub fn add_watermark(
             "Watermark text cannot be empty".into(),
         ));
     }
-    let mut doc = Document::load(input)?;
+    let mut doc = crate::load::document(input)?;
     let page_ids: Vec<ObjectId> = doc.get_pages().into_values().collect();
     let count = page_ids.len() as u32;
     let size = font_size.clamp(18.0, 120.0);
@@ -676,24 +763,29 @@ pub fn add_watermark(
     // 45-degree rotation matrix components
     let cos45 = std::f32::consts::FRAC_1_SQRT_2;
     let sin45 = std::f32::consts::FRAC_1_SQRT_2;
+    let needs_unicode = crate::edit_in_place::encode_winansi_lines_strict(clean).is_none()
+        || crate::rtl::has_rtl_chars(clean);
+    let shared_unicode = if needs_unicode {
+        let key = "PBWmUni".to_string();
+        let (type0_id, fb) = crate::fonts::build_unicode_fallback_font_obj(
+            &mut doc,
+            &[clean],
+            None,
+            true,
+            false,
+            key.clone(),
+        )?;
+        Some((key, type0_id, fb))
+    } else {
+        None
+    };
 
     for page_id in page_ids {
-        let font_name = ensure_helvetica_font(&mut doc, page_id, true)?;
         let gs_name = ensure_alpha_extgstate(&mut doc, page_id, alpha)?;
         let (page_w, page_h) = displayed_size(&doc, page_id);
 
         // Auto-fit long watermark text cleanly along the page diagonal without clipping.
         let diag = page_w.hypot(page_h).max(1.0);
-        let char_count = clean.chars().count().max(1) as f32;
-        let max_fit_size = (diag * 0.72) / (char_count * 0.56);
-        let eff_size = size.min(max_fit_size).clamp(14.0, 120.0);
-
-        let approx_w = char_count * eff_size * 0.55;
-        let approx_cap_h = eff_size * 0.72;
-        // Rotate both text width and half cap height so the watermark centers on both diagonal axes.
-        let cx = page_w * 0.5 - (approx_w * cos45 - approx_cap_h * sin45) * 0.5;
-        let cy = page_h * 0.5 - (approx_w * sin45 + approx_cap_h * cos45) * 0.5;
-
         let mut content = begin_overlay(&doc, page_id)?;
         content.operations.push(Operation::new(
             "gs",
@@ -704,24 +796,74 @@ pub fn add_watermark(
             "rg",
             vec![0.45.into(), 0.45.into(), 0.5.into()],
         ));
-        content.operations.push(Operation::new(
-            "Tf",
-            vec![Object::Name(font_name.as_bytes().to_vec()), eff_size.into()],
-        ));
-        content.operations.push(Operation::new(
-            "Tm",
-            vec![
-                cos45.into(),
-                sin45.into(),
-                (-sin45).into(),
-                cos45.into(),
-                cx.into(),
-                cy.into(),
-            ],
-        ));
-        content
-            .operations
-            .push(Operation::new("Tj", vec![winansi(clean)]));
+
+        if let Some((ref key, type0_id, ref fb)) = shared_unicode {
+            ensure_resource_entry(&mut doc, page_id, b"Font", key.as_bytes(), type0_id)?;
+            let unit_w = (fb.line_widths_1000.first().copied().unwrap_or(500.0) / 1000.0).max(0.2);
+            let max_fit_size = (diag * 0.72) / unit_w;
+            let eff_size = size.min(max_fit_size).clamp(14.0, 120.0);
+            let approx_w = unit_w * eff_size;
+            let approx_cap_h = eff_size * 0.72;
+            let cx = page_w * 0.5 - (approx_w * cos45 - approx_cap_h * sin45) * 0.5;
+            let cy = page_h * 0.5 - (approx_w * sin45 + approx_cap_h * cos45) * 0.5;
+
+            content.operations.push(Operation::new(
+                "Tf",
+                vec![Object::Name(key.as_bytes().to_vec()), eff_size.into()],
+            ));
+            if let Some(glyphs) = fb.lines.first() {
+                for sg in glyphs {
+                    let local_x = sg.x_offset_1000 / 1000.0 * eff_size;
+                    let gx = cx + local_x * cos45;
+                    let gy = cy + local_x * sin45;
+                    content.operations.push(Operation::new(
+                        "Tm",
+                        vec![
+                            cos45.into(),
+                            sin45.into(),
+                            (-sin45).into(),
+                            cos45.into(),
+                            gx.into(),
+                            gy.into(),
+                        ],
+                    ));
+                    content.operations.push(Operation::new(
+                        "Tj",
+                        vec![Object::String(
+                            sg.cid.to_be_bytes().to_vec(),
+                            lopdf::StringFormat::Hexadecimal,
+                        )],
+                    ));
+                }
+            }
+        } else {
+            let font_name = ensure_helvetica_font(&mut doc, page_id, true)?;
+            let char_count = clean.chars().count().max(1) as f32;
+            let max_fit_size = (diag * 0.72) / (char_count * 0.56);
+            let eff_size = size.min(max_fit_size).clamp(14.0, 120.0);
+            let approx_w = char_count * eff_size * 0.55;
+            let approx_cap_h = eff_size * 0.72;
+            let cx = page_w * 0.5 - (approx_w * cos45 - approx_cap_h * sin45) * 0.5;
+            let cy = page_h * 0.5 - (approx_w * sin45 + approx_cap_h * cos45) * 0.5;
+            content.operations.push(Operation::new(
+                "Tf",
+                vec![Object::Name(font_name.as_bytes().to_vec()), eff_size.into()],
+            ));
+            content.operations.push(Operation::new(
+                "Tm",
+                vec![
+                    cos45.into(),
+                    sin45.into(),
+                    (-sin45).into(),
+                    cos45.into(),
+                    cx.into(),
+                    cy.into(),
+                ],
+            ));
+            content
+                .operations
+                .push(Operation::new("Tj", vec![winansi(clean)]));
+        }
         content.operations.push(Operation::new("ET", vec![]));
         content.operations.push(Operation::new("Q", vec![]));
 
