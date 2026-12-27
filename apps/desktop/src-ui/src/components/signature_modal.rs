@@ -668,6 +668,7 @@ pub fn SignatureModal(
                             <input
                                 type="text"
                                 class="input"
+                                dir="auto"
                                 autofocus=true
                                 prop:value=move || typed_name.get()
                                 on:input=move |ev| set_typed_name.set(event_target_value(&ev))

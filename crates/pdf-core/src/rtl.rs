@@ -43,6 +43,11 @@ pub fn has_presentation_forms(text: &str) -> bool {
         .any(|c| ('\u{fb50}'..='\u{fdff}').contains(&c) || ('\u{fe70}'..='\u{feff}').contains(&c))
 }
 
+/// True if the text contains at least one strong RTL character.
+pub fn has_rtl_chars(text: &str) -> bool {
+    text.chars().any(is_strong_rtl)
+}
+
 /// True when RTL strong characters are at least as numerous as LTR ones.
 pub fn is_rtl_dominant(text: &str) -> bool {
     let rtl = text.chars().filter(|&c| is_strong_rtl(c)).count();
@@ -54,15 +59,57 @@ pub fn is_rtl_dominant(text: &str) -> bool {
 }
 
 const COMMON_WORDS: &[&str] = &[
+    // Arabic
     "في", "من", "إلى", "الى", "على", "عن", "أن", "إن", "ان", "ما", "لا", "لم", "لن", "هو", "هي",
     "كان", "هذا", "هذه", "التي", "الذي", "مع", "بعد", "قبل", "عند", "لدى", "بين", "غير", "كل",
-    "أي", "ذو", "ذات", "نحو", "لدى", "لدى", "يوم", "عام", "سنة", "شهر", "رقم", "تاريخ",
+    "أي", "ذو", "ذات", "نحو", "يوم", "عام", "سنة", "شهر", "رقم", "تاريخ",
+    // Persian (Farsi)
+    "در", "به", "از", "که", "با", "را", "این", "است", "می", "برای", "آن", "های", "شود", "شده",
+    "خود", "یک", "تا", "بر", "هم", "کرد", "گفت", "دارد", "بود", "شد", "نیز", "اما", "یا", "اگر",
+    "چون", "ولی", "پس", "هر", "ما", "شما", "او", "من", "تو", "ایران", "تهران", "صفحه", "شماره",
+    "نام", "متن", "کتاب", "فارسی", "فایل", "سال", "ماه", "روز", "توضیحات", "موضوع", "قرارداد",
+    "گزارش", "شرکت", "بخش", "مورد", "کار", "باید", "تواند", "دیگر", "همه", "تنها", "بسیار",
+    "طریق", "همچنان", "براساس", "همچنین", "توسط", "مربوط",
 ];
 
-/// Rough Arabic plausibility score: higher reads more like logical Arabic.
-fn arabic_score(text: &str) -> i32 {
+const RTL_BIGRAMS: &[&str] = &[
+    // Arabic
+    "ال", "لا", "ما", "في", "من", "لي", "يا", "ها", "ات", "ين", "ون", "ية", "مو", "اد", "عل",
+    "لم", "لن", "هو", "هي", "كل", "بع", "عن", "ذا", "هذ", "كم", "نا", "هم", "تي", "ري", "دي",
+    "سي", "بي", "قي", "عي", "شي", "حي", "تا", "اب", "مي", "فا", "تو", "ور", "رة", "مر", "حب",
+    "سل", "ام", "يك", "جه", "يز", "طل", "قر", "كت", "مد", "شؤ", "مح", "تر", "مة", "سم", "رو",
+    "وت", "با", "تك",
+    // Persian (Farsi)
+    "در", "بر", "از", "به", "را", "ها", "ان", "ار", "ام", "اه", "ای", "ست", "ند", "ید", "یم",
+    "ود", "شد", "شت", "فت", "خت", "رد", "یر", "ین", "یش", "یز", "یک", "یه", "می", "نی", "کی",
+    "گی", "پی", "چی", "که", "چه", "کر", "گر", "گذ", "نگ", "پژ", "رس", "سی", "تی", "دی", "ری",
+    "لی", "فی", "شی", "هی", "بی", "کا", "سا", "نا", "دا", "پا", "چا", "گا", "وا", "کو", "شو",
+    "نو", "دو", "بو", "پو", "گو",
+];
+
+fn score_rtl_morpheme(word: &str) -> i32 {
+    if word.is_empty() || !word.chars().any(is_strong_rtl) {
+        return 0;
+    }
     let mut score = 0i32;
-    for raw in text.split(|c: char| c.is_whitespace() || ".,;:!?،؛؟«»\"'()[]{}<>|/\\-–-".contains(c)) {
+    if COMMON_WORDS.contains(&word) {
+        score += 3;
+    }
+    let letters: Vec<char> = word.chars().collect();
+    for pair in letters.windows(2) {
+        let bigram: String = pair.iter().collect();
+        if RTL_BIGRAMS.contains(&bigram.as_str()) {
+            score += 1;
+        }
+    }
+    score
+}
+
+/// Rough Arabic/Persian plausibility score: higher reads more like logical RTL text.
+fn rtl_script_score(text: &str) -> i32 {
+    let mut score = 0i32;
+    for raw in text.split(|c: char| c.is_whitespace() || ".,;:!?،؛؟٪«»\"'()[]{}<>|/\\-–-".contains(c))
+    {
         let word: String = raw
             .chars()
             .filter(|c| !('\u{064b}'..='\u{065f}').contains(c) && *c != '\u{0670}')
@@ -70,32 +117,55 @@ fn arabic_score(text: &str) -> i32 {
         if word.is_empty() || !word.chars().any(is_strong_rtl) {
             continue;
         }
-        if COMMON_WORDS.contains(&word.as_str()) {
-            score += 3;
-        }
-        // Frequent Arabic letter bigrams; reversed text breaks most of them.
-        const BIGRAMS: &[&str] = &[
-            "ال", "لا", "ما", "في", "من", "لي", "يا", "ها", "ات", "ين", "ون", "ية", "مو", "اد",
-            "عل", "لم", "لن", "هو", "هي", "كل", "بع", "عن", "ذا", "هذ", "كم", "نا", "هم", "تي",
-            "ري", "دي", "سي", "بي", "قي", "عي", "شي", "حي", "تا", "اب", "مي", "فا", "تو", "ور",
-            "رة", "مر", "حب", "سل", "ام", "يك", "جه", "يز", "طل", "قر", "كت", "مد", "شؤ", "مح",
-            "تر", "مة", "سم", "رو", "وت", "با", "تك",
-        ];
-        let letters: Vec<char> = word.chars().collect();
-        for pair in letters.windows(2) {
-            let bigram: String = pair.iter().collect();
-            if BIGRAMS.contains(&bigram.as_str()) {
-                score += 1;
+        // Persian ZWNJ (U+200C) morphological cues before splitting.
+        if word.contains('\u{200c}') {
+            if word.starts_with("می\u{200c}") || word.starts_with("نمی\u{200c}") {
+                score += 4;
             }
+            if word.ends_with("\u{200c}یم") || word.ends_with("\u{200c}یمن") {
+                score -= 4;
+            }
+            for suffix in [
+                "\u{200c}ها",
+                "\u{200c}های",
+                "\u{200c}تر",
+                "\u{200c}ترین",
+                "\u{200c}ام",
+                "\u{200c}ای",
+                "\u{200c}اش",
+                "\u{200c}اند",
+                "\u{200c}ایم",
+                "\u{200c}اید",
+            ] {
+                if word.ends_with(suffix) {
+                    score += 3;
+                    break;
+                }
+            }
+            for rev_prefix in ["اه\u{200c}", "یاه\u{200c}", "رت\u{200c}", "نیرت\u{200c}"] {
+                if word.starts_with(rev_prefix) {
+                    score -= 3;
+                    break;
+                }
+            }
+            for part in word.split('\u{200c}') {
+                score += score_rtl_morpheme(part);
+            }
+        } else {
+            score += score_rtl_morpheme(&word);
         }
+
         if word.starts_with("ال") && word.chars().count() > 3 {
             score += 2;
         }
-        // ة and ى never begin a logical Arabic word; reversed text is full of them.
-        if word.starts_with(['ة', 'ى']) {
+        if word.starts_with('آ') && word.chars().count() > 1 {
+            score += 1;
+        }
+        // ة, ى and ۀ never begin a logical word; reversed text is full of them.
+        if word.starts_with(['ة', 'ى', 'ۀ']) {
             score -= 3;
         }
-        if word.ends_with(['ة', 'ى']) {
+        if word.ends_with(['ة', 'ى', 'ۀ']) {
             score += 1;
         }
         for suffix in ["ات", "ين", "ون", "ها", "هم", "كم", "نا", "ية"] {
@@ -104,9 +174,17 @@ fn arabic_score(text: &str) -> i32 {
                 break;
             }
         }
-        // Words rarely end in أ/إ logically; reversed words often do
+        for suffix in [
+            "های", "ها", "ترین", "ستان", "سازی", "شدن", "کردن", "دارد", "باشد", "است", "اند",
+        ] {
+            if word.ends_with(suffix) && word.chars().count() > suffix.chars().count() {
+                score += 2;
+                break;
+            }
+        }
+        // Words rarely end in أ/إ/آ logically; reversed words often do
         // (أبيض -> ضيبأ).
-        if word.ends_with(['أ', 'إ']) {
+        if word.ends_with(['أ', 'إ', 'آ']) {
             score -= 2;
         }
         // Word-final لا/لإ is the reversed definite article.
@@ -207,14 +285,32 @@ pub fn fix_rtl_line(line: &str) -> String {
             return visual_to_logical(line);
         }
         let converted = visual_to_logical(line);
-        // Only flip when the result reads clearly more like Arabic; this
+        // Only flip when the result reads clearly more like logical RTL; this
         // protects producers that already extract in logical order.
-        if arabic_score(&converted) > arabic_score(line) {
+        if rtl_script_score(&converted) > rtl_script_score(line) {
             return converted;
         }
         return line.to_string();
     }
     fix_embedded_rtl_runs(line)
+}
+
+fn is_rtl_run_extender(c: char) -> bool {
+    is_strong_rtl(c)
+        || unicode_bidi::bidi_class(c) == BidiClass::NSM
+        || matches!(
+            c,
+            '\u{200c}'
+                | '\u{200d}'
+                | '\u{200f}'
+                | '\u{0640}'
+                | '،'
+                | '؛'
+                | '؟'
+                | '٪'
+                | '\u{0660}'..='\u{0669}'
+                | '\u{06f0}'..='\u{06f9}'
+        )
 }
 
 fn fix_embedded_rtl_runs(line: &str) -> String {
@@ -223,26 +319,21 @@ fn fix_embedded_rtl_runs(line: &str) -> String {
     let mut i = 0;
     while i < chars.len() {
         if is_strong_rtl(chars[i]) {
-            // Extend over RTL chars, combining marks and spaces that sit
-            // between two RTL words (a multi-word Arabic phrase).
+            // Extend over RTL chars, combining marks, ZWNJ/ZWJ/RLM, Persian/Arabic
+            // punctuation, digits, and spaces that sit between two RTL words.
             let start = i;
             let mut end = i;
             let mut j = i;
             while j < chars.len() {
                 let c = chars[j];
-                if is_strong_rtl(c) || unicode_bidi::bidi_class(c) == BidiClass::NSM {
+                if is_rtl_run_extender(c) {
                     j += 1;
                     end = j;
                 } else if c == ' '
                     && chars[j + 1..]
                         .iter()
-                        .take_while(|&&n| n == ' ')
-                        .count()
-                        < chars.len() - j
-                    && chars[j + 1..]
-                        .iter()
                         .find(|&&n| n != ' ')
-                        .is_some_and(|&n| is_strong_rtl(n))
+                        .is_some_and(|&n| is_rtl_run_extender(n))
                 {
                     j += 1;
                 } else {
@@ -258,6 +349,51 @@ fn fix_embedded_rtl_runs(line: &str) -> String {
         }
     }
     out
+}
+
+/// Normalize text for RTL-friendly search (Arabic/Persian letter equivalence,
+/// presentation-form folding, Arabic-Indic and Persian digit folding, and
+/// Arabic-script diacritic stripping) while preserving Latin combining marks
+/// (such as Turkish dotted-I decomposition) and returning a byte offset map
+/// back into `s`.
+pub fn normalize_for_rtl_search(s: &str) -> (String, Vec<usize>) {
+    let mut norm = String::with_capacity(s.len());
+    let mut map = Vec::with_capacity(s.len() + 1);
+    for (orig_idx, ch) in s.char_indices() {
+        if ('\u{064b}'..='\u{065f}').contains(&ch) || ch == '\u{0670}' || ch == '\u{0640}' {
+            continue;
+        }
+        let expanded: Vec<char> = if ('\u{fb50}'..='\u{fdff}').contains(&ch)
+            || ('\u{fe70}'..='\u{feff}').contains(&ch)
+        {
+            ch.nfkc().collect()
+        } else {
+            vec![ch]
+        };
+        for ec in expanded {
+            if ('\u{064b}'..='\u{065f}').contains(&ec) || ec == '\u{0670}' || ec == '\u{0640}' {
+                continue;
+            }
+            let mapped = match ec {
+                'ك' => 'ک',
+                'ي' | 'ى' => 'ی',
+                'ۀ' | 'ة' => 'ه',
+                'أ' | 'إ' | 'آ' | 'ٱ' => 'ا',
+                '\u{0660}'..='\u{0669}' => char::from_u32('0' as u32 + (ec as u32 - 0x0660)).unwrap_or(ec),
+                '\u{06f0}'..='\u{06f9}' => char::from_u32('0' as u32 + (ec as u32 - 0x06f0)).unwrap_or(ec),
+                other => other,
+            };
+            for lc in mapped.to_lowercase() {
+                let before = norm.len();
+                norm.push(lc);
+                for _ in before..norm.len() {
+                    map.push(orig_idx);
+                }
+            }
+        }
+    }
+    map.push(s.len());
+    (norm, map)
 }
 
 /// Repair every line of extracted text.
@@ -340,5 +476,69 @@ mod tests {
     #[test]
     fn plain_ltr_untouched() {
         assert_eq!(fix_rtl_line("Hello world 2026"), "Hello world 2026");
+    }
+
+    #[test]
+    fn visual_persian_converts() {
+        // Logical: "این گزارش برای شرکت فارسی است"
+        let visual = "تسا یسراف تکرش یارب شرازگ نیا";
+        assert_eq!(fix_rtl_line(visual), "این گزارش برای شرکت فارسی است");
+    }
+
+    #[test]
+    fn already_logical_persian_is_untouched() {
+        let logical = "این کتاب برای مطالعه زبان فارسی است";
+        assert_eq!(fix_rtl_line(logical), logical);
+    }
+
+    #[test]
+    fn persian_zwnj_converts_and_survives() {
+        let logical = "کتاب‌ها در ایران چاپ می‌شود";
+        assert_eq!(fix_rtl_line(logical), logical);
+        let visual = "دوش\u{200c}یم پاچ ناریا رد اه\u{200c}باتک";
+        assert_eq!(fix_rtl_line(visual), logical);
+    }
+
+    #[test]
+    fn persian_presentation_forms_convert() {
+        // "چاپ" in visual left-to-right presentation forms: پ(FB57 final) ا(FE8E final) چ(FB7C initial)
+        let chap_visual = "\u{fb57}\u{fe8e}\u{fb7c}";
+        assert_eq!(fix_rtl_line(chap_visual), "چاپ");
+        // "ژگی" in visual left-to-right presentation forms: ی(FBFF) گ(FB94) ژ(FB8A)
+        let mixed_visual = "\u{fbff}\u{fb94}\u{fb8a}";
+        assert_eq!(fix_rtl_line(mixed_visual), "ژگی");
+        // "کتاب" with Persian Keheh (FB91/FB8E): ب(FE8F) ا(FE8E) ت(FE98) ک(FB90)
+        let ketab_visual = "\u{fe8f}\u{fe8e}\u{fe98}\u{fb90}";
+        assert_eq!(fix_rtl_line(ketab_visual), "کتاب");
+    }
+
+    #[test]
+    fn persian_digits_and_guillemets_survive() {
+        let visual = "۱۴۰۵/۱۰/۰۶ «نارهت» رد شرازگ";
+        assert_eq!(fix_rtl_line(visual), "گزارش در «تهران» ۱۴۰۵/۱۰/۰۶");
+    }
+
+    #[test]
+    fn embedded_persian_with_zwnj_in_english() {
+        let line = "Title: دوش\u{200c}یم پاچ باتک (draft)";
+        assert_eq!(fix_rtl_line(line), "Title: کتاب چاپ می\u{200c}شود (draft)");
+    }
+
+    #[test]
+    fn normalize_for_rtl_search_folds_scripts_and_preserves_latin_marks() {
+        let (k1, _) = normalize_for_rtl_search("کتاب");
+        let (k2, _) = normalize_for_rtl_search("كتاب");
+        assert_eq!(k1, k2);
+        let (f1, _) = normalize_for_rtl_search("فارسی");
+        let (f2, _) = normalize_for_rtl_search("فارسي");
+        assert_eq!(f1, f2);
+        let (d1, _) = normalize_for_rtl_search("۱۴۰۵/۱۰/۰۶");
+        let (d2, _) = normalize_for_rtl_search("1405/10/06");
+        let (d3, _) = normalize_for_rtl_search("١٤٠٥/١٠/٠٦");
+        assert_eq!(d1, d2);
+        assert_eq!(d2, d3);
+        let (tr, map) = normalize_for_rtl_search("İSTANBUL");
+        assert!(tr.starts_with("i\u{0307}stanbul"), "got {tr:?}");
+        assert_eq!(map.last().copied(), Some("İSTANBUL".len()));
     }
 }

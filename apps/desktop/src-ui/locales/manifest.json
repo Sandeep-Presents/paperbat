@@ -16,5 +16,8 @@
   { "code": "ko", "name": "Korean", "native": "한국어", "dir": "ltr" },
   { "code": "zh", "name": "Chinese (Simplified)", "native": "简体中文", "dir": "ltr" },
   { "code": "hi", "name": "Hindi", "native": "हिन्दी", "dir": "ltr" },
-  { "code": "ar", "name": "Arabic", "native": "العربية", "dir": "rtl" }
+  { "code": "ar", "name": "Arabic", "native": "العربية", "dir": "rtl" },
+  { "code": "fa", "name": "Persian", "native": "فارسی", "dir": "rtl" },
+  { "code": "ckb", "name": "Kurdish (Sorani)", "native": "کوردی (سۆرانی)", "dir": "rtl" },
+  { "code": "kmr", "name": "Kurdish (Kurmanji)", "native": "Kurdî (Kurmancî)", "dir": "ltr" }
 ]
