@@ -3051,6 +3051,10 @@ kbd,
   unicode-bidi: isolate;
 }
 
+.pdf-text-span[dir="rtl"] {
+  font-variant-ligatures: normal;
+}
+
 .pdf-text-span::selection,
 .pdf-text-layer ::selection {
   background: rgba(59, 130, 246, 0.34);

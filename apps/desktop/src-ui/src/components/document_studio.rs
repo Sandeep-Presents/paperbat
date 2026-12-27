@@ -645,6 +645,16 @@ fn css_font_family(family: &str) -> &'static str {
     }
 }
 
+/// Clamp device pixel ratio so HiDPI / Retina displays render crisp PDF glyphs
+/// (especially fine Persian/Arabic strokes and dots) without excessive memory use.
+fn viewer_dpr() -> f32 {
+    web_sys::window()
+        .map(|w| w.device_pixel_ratio() as f32)
+        .filter(|d| d.is_finite() && *d > 0.0)
+        .unwrap_or(1.0)
+        .clamp(1.0, 2.5)
+}
+
 fn has_rtl_dominant(s: &str) -> bool {
     let mut rtl = 0usize;
     let mut ltr = 0usize;
@@ -1943,7 +1953,7 @@ pub fn DocumentStudio(
     Effect::new(move |_| {
         let path = tab.with(|t| t.meta.file_path.clone());
         let page_nums: Vec<u32> = pages.with(|list| list.iter().map(|p| p.source_page).collect());
-        let scale = zoom.get();
+        let scale = (zoom.get() * viewer_dpr()).clamp(0.15, 6.0);
         // Tracked on purpose: scrolling to another page must reprioritize.
         let anchor_idx = active_index.get();
         let my_gen = render_gen.get_value().wrapping_add(1);
@@ -2088,7 +2098,7 @@ pub fn DocumentStudio(
                 {
                     continue;
                 }
-                if let Ok(t) = tauri_api::render_page(&path, p, 0.34).await {
+                if let Ok(t) = tauri_api::render_page(&path, p, (0.34 * viewer_dpr()).clamp(0.34, 1.0)).await {
                     if thumb_gen.try_get_value() != Some(my_gen) {
                         return;
                     }
