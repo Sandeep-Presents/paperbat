@@ -1582,55 +1582,55 @@ pub fn App() -> impl IntoView {
                                 on:click=move |_| set_menu_open.set(false)
                             />
                             <div class="dropdown-menu">
-                                <button type="button" on:click=move |_| { set_menu_open.set(false); open_file_dialog.run(()); }>
+                                <button type="button" on:click=move |_| { open_file_dialog.run(()); set_menu_open.set(false); }>
                                     {move || i18n.t("menu.open_pdf", "Open PDF… (Ctrl+O)")}
                                 </button>
-                                <button type="button" on:click=move |_| { set_menu_open.set(false); create_sample_cb.run(()); }>
+                                <button type="button" on:click=move |_| { create_sample_cb.run(()); set_menu_open.set(false); }>
                                     {move || i18n.t("menu.new_sample", "New Sample PDF")}
                                 </button>
-                                <button type="button" on:click=move |_| { set_menu_open.set(false); scan_to_pdf_cb.run(()); }>
+                                <button type="button" on:click=move |_| { scan_to_pdf_cb.run(()); set_menu_open.set(false); }>
                                     {move || i18n.t("menu.scan_to_pdf", "Create from Scan...")}
                                 </button>
-                                <button type="button" on:click=move |_| { set_menu_open.set(false); combine_files_cb.run(()); }>
+                                <button type="button" on:click=move |_| { combine_files_cb.run(()); set_menu_open.set(false); }>
                                     {move || i18n.t("menu.combine_pdfs", "Combine PDFs…")}
                                 </button>
-                                <button type="button" on:click=move |_| { set_menu_open.set(false); set_palette_query.set(String::new()); set_palette_index.set(0); set_palette_open.set(true); }>
+                                <button type="button" on:click=move |_| { set_palette_query.set(String::new()); set_palette_index.set(0); set_palette_open.set(true); set_menu_open.set(false); }>
                                     {move || i18n.t("menu.command_palette", "Command Palette (Ctrl+K)")}
                                 </button>
-                                <button type="button" on:click=move |_| { set_menu_open.set(false); set_shortcuts_open.set(true); }>
+                                <button type="button" on:click=move |_| { set_shortcuts_open.set(true); set_menu_open.set(false); }>
                                     {move || i18n.t("menu.shortcuts", "Keyboard Shortcuts (?)")}
                                 </button>
                                 <button type="button" on:click=move |_| {
-                                    set_menu_open.set(false);
                                     if let Some(el) = locale_input_ref.get_untracked() {
                                         el.set_value("");
                                         el.click();
                                     }
+                                    set_menu_open.set(false);
                                 }>
                                     {move || i18n.t("lang.load_file", "Load language file (.json)…")}
                                 </button>
                                 <button type="button" on:click=move |_| {
-                                    set_menu_open.set(false);
                                     run_update_check.run(());
+                                    set_menu_open.set(false);
                                 }>
                                     {move || i18n.t("menu.check_updates", "Check for Updates...")}
                                 </button>
                                 <button type="button" on:click=move |_| {
-                                    set_menu_open.set(false);
                                     set_default_app_cb.run(());
+                                    set_menu_open.set(false);
                                 }>
                                     {move || i18n.t("menu.default_app", "Set as Default PDF App")}
                                 </button>
                                 <button type="button" on:click=move |_| {
-                                    set_menu_open.set(false);
                                     set_settings_open.set(true);
+                                    set_menu_open.set(false);
                                 }>
                                     {move || i18n.t("menu.settings", "Settings… (Ctrl+,)")}
                                 </button>
                                 <div class="dropdown-divider" />
                                 <button type="button" style="color:var(--danger)" on:click=move |_| {
-                                    set_menu_open.set(false);
                                     wasm_bindgen_futures::spawn_local(async { let _ = tauri_api::quit_app().await; });
+                                    set_menu_open.set(false);
                                 }>
                                     {move || i18n.t("menu.quit", "Quit Paperbat")}
                                 </button>
@@ -2605,6 +2605,36 @@ mod palette_tests {
         assert_eq!(palette_move(0, 0, -1), 0);
         assert_eq!(palette_move(0, 1, 1), 0);
         assert_eq!(palette_move(0, 1, -1), 0);
+    }
+
+    // Regression guard for the top Menu closing without running the
+    // chosen item: the full-screen click-away layer must stack below
+    // the dropdown menu, or it swallows every item click.
+    #[test]
+    fn clickaway_stacks_below_dropdown_menu() {
+        fn z_index(css: &str, selector: &str) -> i64 {
+            let block = css
+                .split(selector)
+                .nth(1)
+                .unwrap_or_else(|| panic!("missing {selector} rule"));
+            let value = block
+                .lines()
+                .map(str::trim_start)
+                .find_map(|line| line.strip_prefix("z-index:"))
+                .unwrap_or_else(|| panic!("missing z-index in {selector} rule"));
+            value
+                .trim()
+                .chars()
+                .take_while(|c| c.is_ascii_digit() || *c == '-')
+                .collect::<String>()
+                .parse()
+                .unwrap_or_else(|_| panic!("unparseable z-index in {selector} rule"))
+        }
+        let css = include_str!("../styles.css");
+        assert!(
+            z_index(css, ".dropdown-clickaway {") < z_index(css, ".dropdown-menu {"),
+            "click-away layer must stay below the dropdown menu"
+        );
     }
 
     #[test]

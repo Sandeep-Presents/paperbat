@@ -4184,7 +4184,11 @@ kbd,
 .dropdown-clickaway {
   position: fixed;
   inset: 0;
-  z-index: 90;
+  /* Must stay below .dropdown-menu (z-index: 80): this full-screen layer
+     only dismisses on outside clicks, so it must never cover the menu
+     items themselves or their clicks are swallowed and the menu just
+     closes without running the chosen action. */
+  z-index: 79;
   background: transparent;
 }
 
