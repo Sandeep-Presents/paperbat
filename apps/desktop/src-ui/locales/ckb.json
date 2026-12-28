@@ -771,6 +771,8 @@
   "studio.watermark.opacity": "ناڕوونی ({pct}%)",
   "studio.watermark.text": "دەقی نیشانەی ئاوی",
   "tab.close": "داخستنی بازدەر (Ctrl+W)",
+  "tab.rename": "ناوی بازدەر",
+  "tab.rename_hint": "دوو کرتە بکە بۆ گۆڕینی ناوی بازدەر",
   "tab.unsaved": "دەستکارییە پاشەکەوت نەکراوەکان",
   "tools.active_doc_hint": "ئامرازەکان ڕاستەوخۆ لەسەر ئەم PDF ـە دەکرێنەوە",
   "tools.add_text.desc": "بلۆکی دەقی تایبەتی ڕوون لە هەر شوێنێکی هەر پەڕەیەکدا دابنێ.",

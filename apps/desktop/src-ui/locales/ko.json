@@ -771,6 +771,8 @@
   "studio.watermark.opacity": "불투명도 ({pct}%)",
   "studio.watermark.text": "워터마크 텍스트",
   "tab.close": "탭 닫기 (Ctrl+W)",
+  "tab.rename": "탭 이름",
+  "tab.rename_hint": "두 번 클릭하여 탭 이름 바꾸기",
   "tab.unsaved": "저장되지 않은 변경 사항",
   "tools.active_doc_hint": "이 PDF에서 도구가 바로 열립니다",
   "tools.add_text.desc": "모든 페이지의 원하는 위치에 선명한 사용자 지정 텍스트 블록을 삽입합니다.",

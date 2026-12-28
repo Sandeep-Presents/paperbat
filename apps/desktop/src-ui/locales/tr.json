@@ -771,6 +771,8 @@
   "studio.watermark.opacity": "Opaklık ({pct}%)",
   "studio.watermark.text": "Filigran Metni",
   "tab.close": "Sekmeyi kapat (Ctrl+W)",
+  "tab.rename": "Sekme adı",
+  "tab.rename_hint": "Sekmeyi yeniden adlandırmak için çift tıklayın",
   "tab.unsaved": "Kaydedilmemiş değişiklikler",
   "tools.active_doc_hint": "Araçlar doğrudan bu PDF üzerinde açılacaktır",
   "tools.add_text.desc": "Herhangi bir sayfanın istediğiniz yerine net özel metin blokları ekleyin.",

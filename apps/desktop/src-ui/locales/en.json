@@ -771,6 +771,8 @@
   "studio.watermark.opacity": "Opacity ({pct}%)",
   "studio.watermark.text": "Watermark Text",
   "tab.close": "Close tab (Ctrl+W)",
+  "tab.rename": "Tab name",
+  "tab.rename_hint": "Double-click to rename the tab",
   "tab.unsaved": "Unsaved edits",
   "tools.active_doc_hint": "Tools will open directly on this PDF",
   "tools.add_text.desc": "Insert crisp custom text blocks anywhere on any page.",

@@ -771,6 +771,8 @@
   "studio.watermark.opacity": "Opacità ({pct}%)",
   "studio.watermark.text": "Testo filigrana",
   "tab.close": "Chiudi scheda (Ctrl+W)",
+  "tab.rename": "Nome della scheda",
+  "tab.rename_hint": "Doppio clic per rinominare la scheda",
   "tab.unsaved": "Modifiche non salvate",
   "tools.active_doc_hint": "Gli strumenti si apriranno direttamente su questo PDF",
   "tools.add_text.desc": "Inserisci blocchi di testo nitidi e personalizzati in qualsiasi punto di ogni pagina.",

@@ -771,6 +771,8 @@
   "studio.watermark.opacity": "Opacité ({pct}%)",
   "studio.watermark.text": "Texte du filigrane",
   "tab.close": "Fermer l'onglet (Ctrl+W)",
+  "tab.rename": "Nom de l'onglet",
+  "tab.rename_hint": "Double-cliquez pour renommer l'onglet",
   "tab.unsaved": "Modifications non enregistrées",
   "tools.active_doc_hint": "Les outils s'ouvriront directement sur ce PDF",
   "tools.add_text.desc": "Insérez des blocs de texte nets n'importe où sur n'importe quelle page.",

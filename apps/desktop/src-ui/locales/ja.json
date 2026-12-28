@@ -771,6 +771,8 @@
   "studio.watermark.opacity": "不透明度 ({pct}%)",
   "studio.watermark.text": "透かしテキスト",
   "tab.close": "タブを閉じる (Ctrl+W)",
+  "tab.rename": "タブ名",
+  "tab.rename_hint": "ダブルクリックでタブ名を変更",
   "tab.unsaved": "未保存の変更",
   "tools.active_doc_hint": "この PDF に対してツールを直接開きます",
   "tools.add_text.desc": "任意のページの好きな位置に鮮明なテキストブロックを挿入します。",

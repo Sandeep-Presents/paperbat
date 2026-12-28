@@ -771,6 +771,8 @@
   "studio.watermark.opacity": "Neşefafî ({pct}%)",
   "studio.watermark.text": "Nivîsa filigranê",
   "tab.close": "Hilpekînê bigire (Ctrl+W)",
+  "tab.rename": "Navê hilpekînê",
+  "tab.rename_hint": "Ji bo guhertina navê hilpekînê du caran bitikîne",
   "tab.unsaved": "Guherandinên nehatine tomarkirin",
   "tools.active_doc_hint": "Amûr dê rasterast li ser vê PDFê vebin",
   "tools.add_text.desc": "Blokên nivîsa taybet ên zelal li her derê her rûpelî têxe.",

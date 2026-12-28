@@ -771,6 +771,8 @@
   "studio.watermark.opacity": "کدری ({pct}%)",
   "studio.watermark.text": "متن ته‌نقش",
   "tab.close": "بستن زبانه (Ctrl+W)",
+  "tab.rename": "نام زبانه",
+  "tab.rename_hint": "برای تغییر نام زبانه دوبار کلیک کنید",
   "tab.unsaved": "ویرایش‌های ذخیره‌نشده",
   "tools.active_doc_hint": "ابزارها مستقیماً روی این PDF باز می‌شوند",
   "tools.add_text.desc": "بلوک‌های متنی سفارشی و واضح را در هر جای هر صفحه درج کنید.",

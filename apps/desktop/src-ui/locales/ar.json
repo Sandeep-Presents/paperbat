@@ -771,6 +771,8 @@
   "studio.watermark.opacity": "الشفافية ({pct}%)",
   "studio.watermark.text": "نص العلامة المائية",
   "tab.close": "إغلاق التبويب (Ctrl+W)",
+  "tab.rename": "اسم علامة التبويب",
+  "tab.rename_hint": "انقر نقرًا مزدوجًا لإعادة تسمية علامة التبويب",
   "tab.unsaved": "تعديلات غير محفوظة",
   "tools.active_doc_hint": "ستُفتح الأدوات مباشرةً على ملف PDF هذا",
   "tools.add_text.desc": "إدراج كتل نصية مخصصة واضحة في أي موضع على أي صفحة.",

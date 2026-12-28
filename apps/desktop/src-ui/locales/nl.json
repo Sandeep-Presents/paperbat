@@ -771,6 +771,8 @@
   "studio.watermark.opacity": "Dekking ({pct}%)",
   "studio.watermark.text": "Watermerktekst",
   "tab.close": "Tabblad sluiten (Ctrl+W)",
+  "tab.rename": "Tabbladnaam",
+  "tab.rename_hint": "Dubbelklik om het tabblad te hernoemen",
   "tab.unsaved": "Niet-opgeslagen wijzigingen",
   "tools.active_doc_hint": "Tools worden rechtstreeks op deze PDF geopend",
   "tools.add_text.desc": "Voeg scherpe, aangepaste tekstblokken toe op elke gewenste plek.",

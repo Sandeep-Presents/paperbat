@@ -771,6 +771,8 @@
   "studio.watermark.opacity": "Opasitas ({pct}%)",
   "studio.watermark.text": "Teks Watermark",
   "tab.close": "Tutup tab (Ctrl+W)",
+  "tab.rename": "Nama tab",
+  "tab.rename_hint": "Klik dua kali untuk mengganti nama tab",
   "tab.unsaved": "Perubahan belum disimpan",
   "tools.active_doc_hint": "Alat akan langsung dibuka pada PDF ini",
   "tools.add_text.desc": "Sisipkan blok teks tajam di mana saja pada halaman mana pun.",

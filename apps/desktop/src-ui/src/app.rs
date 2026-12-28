@@ -1,6 +1,7 @@
 use crate::components::all_tools_view::AllToolsView;
 use crate::components::document_studio::DocumentStudio;
 use crate::components::home_view::HomeView;
+use crate::components::page_drag::{DragAxis, PageDrag, apply_slot_move};
 use crate::components::pdf_spaces_view::PdfSpacesView;
 use crate::components::settings_modal::SettingsModal;
 use crate::i18n::{CUSTOM_CODE, I18n};
@@ -149,11 +150,40 @@ fn save_session_tabs(tabs: &[OpenTab]) {
             working_path: t.meta.file_path.clone(),
             file_name: t.meta.file_name.clone(),
             dirty: t.dirty,
+            custom_title: t.custom_title.clone(),
         })
         .collect();
     if let Ok(json) = serde_json::to_string(&snapshot) {
         storage_set(SESSION_STORAGE_KEY, &json);
     }
+}
+
+/// What a typed tab name means: blank, or the file's own name, goes back to following the file.
+fn custom_tab_title(typed: &str, file_name: &str) -> Option<String> {
+    let typed = typed.trim();
+    (!typed.is_empty() && typed != file_name).then(|| typed.to_string())
+}
+
+/// Add a newly opened tab. One that belongs to the session being restored gets its saved
+/// name and position back; the documents of a session finish loading in any order.
+fn insert_tab(list: &mut Vec<OpenTab>, mut tab: OpenTab, session: &[SavedSessionTab]) {
+    let saved_index = |t: &OpenTab| {
+        let key = normalize_path_key(&t.meta.file_path);
+        session
+            .iter()
+            .position(|s| normalize_path_key(&s.working_path) == key)
+    };
+    let mut at = list.len();
+    if let Some(index) = saved_index(&tab) {
+        tab.custom_title = session[index].custom_title.clone();
+        if let Some(later) = list
+            .iter()
+            .position(|t| saved_index(t).is_some_and(|i| i > index))
+        {
+            at = later;
+        }
+    }
+    list.insert(at, tab);
 }
 
 /// An update closes the app and clears its temporary files, so a document with unsaved
@@ -539,6 +569,21 @@ pub fn App() -> impl IntoView {
         }
     });
 
+    let tab_drag = PageDrag::new("tab", DragAxis::Row, ".doc-tabs");
+    // Id of the tab being renamed and the name it had when that started.
+    let (renaming_tab, set_renaming_tab) = signal(None::<(String, String)>);
+    let rename_input_ref = NodeRef::<leptos::html::Input>::new();
+    Effect::new(move |_| {
+        if let Some(input) = rename_input_ref.get() {
+            let title = renaming_tab.with_untracked(|r| r.as_ref().map(|(_, title)| title.clone()));
+            input.set_value(&title.unwrap_or_default());
+            let _ = input.focus();
+            input.select();
+        }
+    });
+    // Tabs of the session being restored, see `insert_tab`.
+    let restoring_session = StoredValue::new(Vec::<SavedSessionTab>::new());
+
     // Autosave active session snapshot for crash recovery
     Effect::new(move |_| {
         let current = tabs.get();
@@ -642,6 +687,7 @@ pub fn App() -> impl IntoView {
                     );
                     let new_tab = OpenTab {
                         id: tab_id.clone(),
+                        custom_title: None,
                         original_path: if is_docx {
                             effective_path
                         } else {
@@ -654,7 +700,9 @@ pub fn App() -> impl IntoView {
                         initial_tool,
                         initial_tool_seq: 1,
                     };
-                    set_tabs.update(|list| list.push(new_tab));
+                    set_tabs.update(|list| {
+                        restoring_session.with_value(|session| insert_tab(list, new_tab, session));
+                    });
                     set_active_tab_id.set(tab_id);
                     set_recent_files.update(|list| {
                         list.retain(|x| x.path != path);
@@ -1182,6 +1230,17 @@ pub fn App() -> impl IntoView {
                 });
             }
         }
+        // Positions shift, so a drag in progress no longer points at the right tab.
+        tab_drag.cancel();
+        restoring_session.update_value(|session| {
+            session.retain(|s| {
+                tabs.with_untracked(|list| {
+                    !list
+                        .iter()
+                        .any(|t| t.id == id && t.meta.file_path == s.working_path)
+                })
+            })
+        });
         set_tabs.update(|list| list.retain(|t| t.id != id));
         if active_tab_id.get_untracked() == id {
             let fallback = tabs.with_untracked(|list| {
@@ -1495,6 +1554,10 @@ pub fn App() -> impl IntoView {
                         return;
                     }
                     if key == "Escape" {
+                        if untrack(|| tab_drag.is_active()) {
+                            tab_drag.cancel();
+                            return;
+                        }
                         if quit_confirm_open.get_untracked() {
                             set_quit_confirm_open.set(false);
                             return;
@@ -1857,19 +1920,106 @@ pub fn App() -> impl IntoView {
                             each=move || tabs.get()
                             key=|t| t.id.clone()
                             children=move |tab| {
-                                let tid = tab.id.clone();
-                                let tid_click = tab.id.clone();
-                                let tid_close = tab.id.clone();
-                                let fname = tab.meta.file_name.clone();
+                                let id = StoredValue::new(tab.id.clone());
+                                let file_name = StoredValue::new(tab.meta.file_name.clone());
+                                let original_path = tab.original_path.clone();
                                 let dirty = tab.dirty;
+                                let index = Memo::new(move |_| {
+                                    tabs.with(|list| id.with_value(|id| list.iter().position(|t| &t.id == id)))
+                                        .unwrap_or_default()
+                                });
+                                let title = Memo::new(move |_| {
+                                    tabs.with(|list| {
+                                        id.with_value(|id| list.iter().find(|t| &t.id == id))
+                                            .and_then(|t| t.custom_title.clone())
+                                    })
+                                    .unwrap_or_else(|| file_name.get_value())
+                                });
+                                let renaming = Memo::new(move |_| {
+                                    renaming_tab.with(|r| id.with_value(|id| r.as_ref().is_some_and(|(r, _)| r == id)))
+                                });
+                                // Enter, Escape and the blur that follows either of them all end here once.
+                                let finish_rename = move |typed: Option<String>| {
+                                    if !renaming.get_untracked() {
+                                        return;
+                                    }
+                                    set_renaming_tab.set(None);
+                                    if let Some(typed) = typed {
+                                        let custom = custom_tab_title(&typed, &file_name.get_value());
+                                        set_tabs.update(|list| {
+                                            if let Some(t) = list.iter_mut().find(|t| t.id == id.get_value()) {
+                                                t.custom_title = custom;
+                                            }
+                                        });
+                                    }
+                                };
                                 view! {
                                     <div
-                                        class=move || if active_tab_id.get() == tid { "doc-tab active" } else { "doc-tab" }
+                                        class="doc-tab"
+                                        class:active=move || active_tab_id.with(|a| id.with_value(|id| a == id))
+                                        class:dragging=move || tab_drag.source() == Some(index.get())
+                                        class:drop-before=move || tab_drag.drop_before(index.get())
+                                        class:drop-after=move || tab_drag.drop_after_last(index.get(), tabs.with(Vec::len))
+                                        style:transform=move || {
+                                            (tab_drag.source() == Some(index.get()))
+                                                .then(|| format!("translateX({}px)", tab_drag.offset().0))
+                                        }
+                                        title=move || format!(
+                                            "{original_path}\n{}",
+                                            i18n.t("tab.rename_hint", "Double-click to rename the tab")
+                                        )
+                                        data-page-drag=move || format!("tab:{}", index.get())
                                         data-tauri-drag-region="false"
-                                        on:click=move |_| set_active_tab_id.set(tid_click.clone())
+                                        on:pointerdown=move |ev: leptos::ev::PointerEvent| {
+                                            tab_drag.pointer_down(&ev, index.get_untracked(), !renaming.get_untracked());
+                                        }
+                                        on:pointermove=move |ev: leptos::ev::PointerEvent| tab_drag.pointer_move(&ev)
+                                        on:pointerup=move |ev: leptos::ev::PointerEvent| {
+                                            if let Some((source, slot)) = tab_drag.pointer_up(&ev) {
+                                                set_tabs.update(|list| {
+                                                    apply_slot_move(list, source, slot);
+                                                });
+                                            }
+                                        }
+                                        on:pointercancel=move |ev: leptos::ev::PointerEvent| tab_drag.pointer_cancel(&ev)
+                                        on:click=move |_| {
+                                            if !tab_drag.take_suppress_click() {
+                                                set_active_tab_id.set(id.get_value());
+                                            }
+                                        }
+                                        on:dblclick=move |_| set_renaming_tab.set(Some((id.get_value(), title.get_untracked())))
                                     >
                                         {svg_icon(IC_STAR, 12, "#f59e0b")}
-                                        <span class="doc-tab-name">{fname}</span>
+                                        <Show
+                                            when=move || renaming.get()
+                                            fallback=move || view! { <span class="doc-tab-name">{move || title.get()}</span> }
+                                        >
+                                            <input
+                                                type="text"
+                                                class="doc-tab-rename"
+                                                node_ref=rename_input_ref
+                                                aria-label=move || i18n.t("tab.rename", "Tab name")
+                                                on:dblclick=move |ev| ev.stop_propagation()
+                                                on:keydown=move |ev: leptos::ev::KeyboardEvent| {
+                                                    // Enter that confirms an input method candidate is still typing.
+                                                    if ev.is_composing() {
+                                                        return;
+                                                    }
+                                                    match ev.key().as_str() {
+                                                        "Enter" => {
+                                                            ev.stop_propagation();
+                                                            finish_rename(Some(event_target_value(&ev)));
+                                                        }
+                                                        "Escape" => {
+                                                            ev.stop_propagation();
+                                                            finish_rename(None);
+                                                        }
+                                                        _ => {}
+                                                    }
+                                                }
+                                                on:blur=move |ev| finish_rename(Some(event_target_value(&ev)))
+                                            />
+                                        </Show>
                                         {dirty.then(|| view! { <span title=move || i18n.t("tab.unsaved", "Unsaved edits") style="color:#f59e0b;font-weight:700">"●"</span> })}
                                         <button
                                             type="button"
@@ -1877,8 +2027,9 @@ pub fn App() -> impl IntoView {
                                             title=move || i18n.t("tab.close", "Close tab (Ctrl+W)")
                                             on:click=move |ev| {
                                                 ev.stop_propagation();
-                                                close_tab(tid_close.clone());
+                                                close_tab(id.get_value());
                                             }
+                                            on:dblclick=move |ev| ev.stop_propagation()
                                         >
                                             {svg_icon(IC_X, 12, "currentColor")}
                                         </button>
@@ -2066,6 +2217,7 @@ pub fn App() -> impl IntoView {
                             on:click=move |_| {
                                 let saved = recoverable_session.get_untracked();
                                 set_recoverable_session.set(Vec::new());
+                                restoring_session.set_value(saved.clone());
                                 for item in saved {
                                     open_path_with_tool(item.working_path, None);
                                 }
@@ -2876,6 +3028,7 @@ mod status_bar_tests {
     fn tab(id: &str, name: &str, pages: u32, size: u64) -> OpenTab {
         OpenTab {
             id: id.to_string(),
+            custom_title: None,
             original_path: format!("/docs/{name}"),
             meta: PdfMetadata {
                 file_name: name.to_string(),
@@ -2942,5 +3095,82 @@ mod status_bar_tests {
         assert_eq!(transient_status_ttl_ms(&StatusKind::Ok), Some(5_000));
         assert_eq!(transient_status_ttl_ms(&StatusKind::Err), Some(12_000));
         assert_eq!(transient_status_ttl_ms(&StatusKind::Idle), None);
+    }
+}
+
+#[cfg(test)]
+mod tab_tests {
+    use super::{custom_tab_title, insert_tab};
+    use crate::tauri_api::PdfMetadata;
+    use crate::types::{OpenTab, SavedSessionTab};
+
+    fn tab(name: &str) -> OpenTab {
+        OpenTab {
+            id: name.to_string(),
+            custom_title: None,
+            original_path: format!("/docs/{name}"),
+            meta: PdfMetadata {
+                file_name: name.to_string(),
+                file_path: format!("/docs/{name}"),
+                file_size_bytes: 1,
+                pdf_version: "1.7".to_string(),
+                page_count: 1,
+                encrypted: false,
+                title: None,
+                author: None,
+                subject: None,
+                creator: None,
+                pages: Vec::new(),
+            },
+            undo_stack: Vec::new(),
+            redo_stack: Vec::new(),
+            dirty: false,
+            initial_tool: None,
+            initial_tool_seq: 1,
+        }
+    }
+
+    fn saved(name: &str, title: Option<&str>) -> SavedSessionTab {
+        SavedSessionTab {
+            original_path: format!("/docs/{name}"),
+            working_path: format!("/docs/{name}"),
+            file_name: name.to_string(),
+            dirty: false,
+            custom_title: title.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn blank_or_original_name_clears_the_custom_title() {
+        assert_eq!(
+            custom_tab_title("  Lease ", "a.pdf"),
+            Some("Lease".to_string())
+        );
+        assert_eq!(custom_tab_title("   ", "a.pdf"), None);
+        assert_eq!(custom_tab_title("a.pdf", "a.pdf"), None);
+    }
+
+    #[test]
+    fn restored_tabs_keep_order_and_title_whatever_loads_first() {
+        let session = [
+            saved("a.pdf", None),
+            saved("b.pdf", Some("Lease")),
+            saved("c.pdf", None),
+        ];
+        let mut list = Vec::new();
+        for name in ["c.pdf", "a.pdf", "b.pdf", "new.pdf"] {
+            insert_tab(&mut list, tab(name), &session);
+        }
+        let ids: Vec<&str> = list.iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(ids, ["a.pdf", "b.pdf", "c.pdf", "new.pdf"]);
+        assert_eq!(list[1].custom_title.as_deref(), Some("Lease"));
+        assert_eq!(list[3].custom_title, None);
+    }
+
+    #[test]
+    fn sessions_saved_before_titles_existed_still_load() {
+        let raw = r#"[{"original_path":"/a.pdf","working_path":"/a.pdf","file_name":"a.pdf","dirty":false}]"#;
+        let list: Vec<SavedSessionTab> = serde_json::from_str(raw).unwrap();
+        assert_eq!(list[0].custom_title, None);
     }
 }

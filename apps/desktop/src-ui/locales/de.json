@@ -771,6 +771,8 @@
   "studio.watermark.opacity": "Deckkraft ({pct}%)",
   "studio.watermark.text": "Wasserzeichentext",
   "tab.close": "Tab schließen (Ctrl+W)",
+  "tab.rename": "Tab-Name",
+  "tab.rename_hint": "Doppelklicken, um den Tab umzubenennen",
   "tab.unsaved": "Ungespeicherte Änderungen",
   "tools.active_doc_hint": "Werkzeuge werden direkt für dieses PDF geöffnet",
   "tools.add_text.desc": "Fügen Sie gestochen scharfe Textblöcke überall auf jeder Seite ein.",

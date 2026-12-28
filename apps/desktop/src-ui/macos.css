@@ -197,6 +197,25 @@
   box-shadow: none;
 }
 
+[data-platform="macos"] .doc-tab.dragging {
+  background: var(--bg-panel-elevated);
+  box-shadow: var(--shadow-md);
+}
+
+/* Beats the flat active tab above. */
+[data-platform="macos"] .doc-tab.drop-before {
+  box-shadow: inset 3px 0 0 var(--blue);
+}
+
+[data-platform="macos"] .doc-tab.drop-after,
+[data-platform="macos"][dir="rtl"] .doc-tab.drop-before {
+  box-shadow: inset -3px 0 0 var(--blue);
+}
+
+[data-platform="macos"][dir="rtl"] .doc-tab.drop-after {
+  box-shadow: inset 3px 0 0 var(--blue);
+}
+
 [data-platform="macos"] .chrome-search {
   width: 190px;
   height: 28px;

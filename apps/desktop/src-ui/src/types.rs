@@ -15,6 +15,8 @@ pub struct RecentFileEntry {
 #[derive(Debug, Clone, PartialEq)]
 pub struct OpenTab {
     pub id: String,
+    /// Name the user gave the tab; the file on disk keeps its own name.
+    pub custom_title: Option<String>,
     pub original_path: String,
     pub meta: PdfMetadata,
     pub undo_stack: Vec<String>,
@@ -50,4 +52,6 @@ pub struct SavedSessionTab {
     pub working_path: String,
     pub file_name: String,
     pub dirty: bool,
+    #[serde(default)]
+    pub custom_title: Option<String>,
 }

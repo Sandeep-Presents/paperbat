@@ -771,6 +771,8 @@
   "studio.watermark.opacity": "अपारदर्शिता ({pct}%)",
   "studio.watermark.text": "वॉटरमार्क टेक्स्ट",
   "tab.close": "टैब बंद करें (Ctrl+W)",
+  "tab.rename": "टैब का नाम",
+  "tab.rename_hint": "टैब का नाम बदलने के लिए डबल-क्लिक करें",
   "tab.unsaved": "सहेजे न गए संपादन",
   "tools.active_doc_hint": "टूल सीधे इस PDF पर खुलेंगे",
   "tools.add_text.desc": "किसी भी पृष्ठ पर कहीं भी स्पष्ट कस्टम टेक्स्ट ब्लॉक जोड़ें।",

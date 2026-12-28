@@ -771,6 +771,8 @@
   "studio.watermark.opacity": "Krycie ({pct}%)",
   "studio.watermark.text": "Tekst znaku wodnego",
   "tab.close": "Zamknij kartę (Ctrl+W)",
+  "tab.rename": "Nazwa karty",
+  "tab.rename_hint": "Kliknij dwukrotnie, aby zmienić nazwę karty",
   "tab.unsaved": "Niezapisane zmiany",
   "tools.active_doc_hint": "Narzędzia otworzą się bezpośrednio na tym pliku PDF",
   "tools.add_text.desc": "Wstawiaj wyraźne własne bloki tekstu w dowolnym miejscu na stronie.",

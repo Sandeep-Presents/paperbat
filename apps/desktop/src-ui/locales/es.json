@@ -771,6 +771,8 @@
   "studio.watermark.opacity": "Opacidad ({pct}%)",
   "studio.watermark.text": "Texto de la marca de agua",
   "tab.close": "Cerrar pestaña (Ctrl+W)",
+  "tab.rename": "Nombre de la pestaña",
+  "tab.rename_hint": "Doble clic para cambiar el nombre de la pestaña",
   "tab.unsaved": "Cambios sin guardar",
   "tools.active_doc_hint": "Las herramientas se abrirán directamente en este PDF",
   "tools.add_text.desc": "Inserte bloques de texto nítidos en cualquier lugar de cualquier página.",

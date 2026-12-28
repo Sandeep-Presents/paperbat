@@ -771,6 +771,8 @@
   "studio.watermark.opacity": "不透明度 ({pct}%)",
   "studio.watermark.text": "水印文本",
   "tab.close": "关闭标签页 (Ctrl+W)",
+  "tab.rename": "标签页名称",
+  "tab.rename_hint": "双击以重命名标签页",
   "tab.unsaved": "未保存的更改",
   "tools.active_doc_hint": "工具将直接在当前 PDF 上打开",
   "tools.add_text.desc": "在任意页面的任何位置插入清晰的自定义文本块。",

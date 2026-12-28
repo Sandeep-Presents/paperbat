@@ -771,6 +771,8 @@
   "studio.watermark.opacity": "Непрозорість ({pct}%)",
   "studio.watermark.text": "Текст водяного знака",
   "tab.close": "Закрити вкладку (Ctrl+W)",
+  "tab.rename": "Назва вкладки",
+  "tab.rename_hint": "Двічі клацніть, щоб перейменувати вкладку",
   "tab.unsaved": "Незбережені зміни",
   "tools.active_doc_hint": "Інструменти відкриються одразу для цього PDF",
   "tools.add_text.desc": "Вставляйте чіткі текстові блоки в будь-яке місце на сторінці.",

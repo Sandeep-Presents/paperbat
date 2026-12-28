@@ -1,4 +1,4 @@
-//! Pointer-based drag-to-reorder for page cards.
+//! Pointer-based drag-to-reorder for page cards and document tabs.
 //!
 //! HTML5 drag events are not usable for in-window reordering on Windows:
 //! the native file-drop target that lets the user open documents by
@@ -31,6 +31,9 @@ pub enum DragAxis {
     Grid,
     /// Cards stack vertically; the slot is decided by the vertical half.
     Vertical,
+    /// Items sit in a single row. The pointer may leave the row or its last
+    /// item, so the slot depends on the horizontal position alone.
+    Row,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -128,6 +131,9 @@ impl PageDrag {
     }
 
     pub fn pointer_down(&self, ev: &web_sys::PointerEvent, index: usize, enabled: bool) {
+        // No click follows a drag whose element moved in the page on release, so
+        // the flag may still be set. A new press starts a new click.
+        self.suppress_click_at.set_value(None);
         if !enabled || ev.button() != 0 || self.state.get_untracked().is_some() {
             return;
         }
@@ -172,6 +178,7 @@ impl PageDrag {
         if drag.pointer_id != ev.pointer_id() {
             return;
         }
+        let shown_dx = if drag.active { drag.dx } else { 0.0 };
         drag.dx = ev.client_x() as f32 - drag.start_x;
         drag.dy = ev.client_y() as f32 - drag.start_y;
         if !drag.active {
@@ -181,8 +188,17 @@ impl PageDrag {
             }
             drag.active = true;
         }
+        if self.axis == DragAxis::Row {
+            drag.dx = self.keep_in_row(ev, drag.dx, shown_dx);
+        }
         ev.prevent_default();
-        if let Some(slot) = self.hit_slot(ev.client_x() as f64, ev.client_y() as f64, drag.source) {
+        let slot = match self.axis {
+            DragAxis::Row => self.row_slot(ev, drag.source),
+            DragAxis::Grid | DragAxis::Vertical => {
+                self.hit_slot(ev.client_x() as f64, ev.client_y() as f64, drag.source)
+            }
+        };
+        if let Some(slot) = slot {
             drag.slot = Some(slot);
         }
         self.auto_scroll(ev);
@@ -238,7 +254,7 @@ impl PageDrag {
             let rect = card.get_bounding_client_rect();
             let before = match self.axis {
                 DragAxis::Vertical => y < rect.top() + rect.height() / 2.0,
-                DragAxis::Grid => {
+                DragAxis::Grid | DragAxis::Row => {
                     let center = rect.left() + rect.width() / 2.0;
                     if document_is_rtl(&document) {
                         x > center
@@ -252,15 +268,67 @@ impl PageDrag {
         None
     }
 
-    fn auto_scroll(&self, ev: &web_sys::PointerEvent) {
-        let Some(container) = ev
+    fn row_slot(&self, ev: &web_sys::PointerEvent, source: usize) -> Option<usize> {
+        let container = self.scroll_container(ev)?;
+        let mut centers = Vec::new();
+        let mut next = container.first_element_child();
+        while let Some(item) = next {
+            next = item.next_element_sibling();
+            let attr = item.get_attribute("data-page-drag");
+            if let Some((scope, index)) = attr.as_deref().and_then(parse_drag_attr)
+                && scope == self.scope
+            {
+                let rect = item.get_bounding_client_rect();
+                centers.push((index, rect.left() + rect.width() / 2.0));
+            }
+        }
+        let rtl = web_sys::window()?
+            .document()
+            .is_some_and(|d| document_is_rtl(&d));
+        slot_in_row(&centers, source, ev.client_x() as f64, rtl)
+    }
+
+    /// Limit the offset so the dragged item stays inside its row: past the end it would
+    /// be clipped, and would make the row scroll into empty space.
+    fn keep_in_row(&self, ev: &web_sys::PointerEvent, dx: f32, shown_dx: f32) -> f32 {
+        let item = ev
             .current_target()
-            .and_then(|t| t.dyn_into::<web_sys::Element>().ok())
-            .and_then(|el| el.closest(self.scroll_selector).ok().flatten())
-        else {
+            .and_then(|t| t.dyn_into::<web_sys::Element>().ok());
+        let (Some(item), Some(row)) = (item, self.scroll_container(ev)) else {
+            return dx;
+        };
+        let (item, row) = (
+            item.get_bounding_client_rect(),
+            row.get_bounding_client_rect(),
+        );
+        let left = item.left() as f32 - shown_dx;
+        let right = item.right() as f32 - shown_dx;
+        dx.min(row.right() as f32 - right)
+            .max(row.left() as f32 - left)
+    }
+
+    fn scroll_container(&self, ev: &web_sys::PointerEvent) -> Option<web_sys::Element> {
+        ev.current_target()?
+            .dyn_into::<web_sys::Element>()
+            .ok()?
+            .closest(self.scroll_selector)
+            .ok()?
+    }
+
+    fn auto_scroll(&self, ev: &web_sys::PointerEvent) {
+        let Some(container) = self.scroll_container(ev) else {
             return;
         };
         let rect = container.get_bounding_client_rect();
+        if self.axis == DragAxis::Row {
+            let x = ev.client_x() as f64;
+            if x < rect.left() + AUTO_SCROLL_EDGE_PX {
+                container.set_scroll_left(container.scroll_left() - AUTO_SCROLL_STEP_PX);
+            } else if x > rect.right() - AUTO_SCROLL_EDGE_PX {
+                container.set_scroll_left(container.scroll_left() + AUTO_SCROLL_STEP_PX);
+            }
+            return;
+        }
         let y = ev.client_y() as f64;
         if y < rect.top() + AUTO_SCROLL_EDGE_PX {
             container.set_scroll_top(container.scroll_top() - AUTO_SCROLL_STEP_PX);
@@ -280,6 +348,19 @@ fn document_is_rtl(document: &web_sys::Document) -> bool {
 fn parse_drag_attr(attr: &str) -> Option<(&str, usize)> {
     let (scope, index) = attr.rsplit_once(':')?;
     Some((scope, index.parse().ok()?))
+}
+
+/// Slot for pointer position `x` among `(index, center)` items in one row,
+/// ignoring the dragged item, which follows the pointer.
+fn slot_in_row(centers: &[(usize, f64)], source: usize, x: f64, rtl: bool) -> Option<usize> {
+    let mut last = None;
+    for &(index, center) in centers.iter().filter(|(index, _)| *index != source) {
+        if if rtl { x > center } else { x < center } {
+            return Some(index);
+        }
+        last = Some(index + 1);
+    }
+    last
 }
 
 /// Dropping a card back onto its own position changes nothing.
@@ -334,6 +415,22 @@ mod tests {
         assert_eq!(list, vec!["d", "b", "c", "a"]);
         assert_eq!(apply_slot_move(&mut list, 1, 2), None);
         assert_eq!(list, vec!["d", "b", "c", "a"]);
+    }
+
+    #[test]
+    fn row_slot_follows_the_horizontal_position() {
+        let row = [(0, 50.0), (1, 150.0), (2, 250.0)];
+        assert_eq!(slot_in_row(&row, 0, 149.0, false), Some(1));
+        assert_eq!(slot_in_row(&row, 0, 151.0, false), Some(2));
+        // Past either end of the row.
+        assert_eq!(slot_in_row(&row, 0, 9_000.0, false), Some(3));
+        assert_eq!(slot_in_row(&row, 2, -10.0, false), Some(0));
+        // Right-to-left rows run the other way.
+        let rtl = [(0, 250.0), (1, 150.0), (2, 50.0)];
+        assert_eq!(slot_in_row(&rtl, 0, 100.0, true), Some(2));
+        assert_eq!(slot_in_row(&rtl, 2, 9_000.0, true), Some(0));
+        // A single tab has nowhere to go.
+        assert_eq!(slot_in_row(&[(0, 50.0)], 0, 80.0, false), None);
     }
 
     #[test]

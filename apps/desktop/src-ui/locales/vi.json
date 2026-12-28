@@ -771,6 +771,8 @@
   "studio.watermark.opacity": "Độ mờ đục ({pct}%)",
   "studio.watermark.text": "Nội dung hình mờ",
   "tab.close": "Đóng tab (Ctrl+W)",
+  "tab.rename": "Tên tab",
+  "tab.rename_hint": "Nhấp đúp để đổi tên tab",
   "tab.unsaved": "Chỉnh sửa chưa lưu",
   "tools.active_doc_hint": "Công cụ sẽ mở trực tiếp trên PDF này",
   "tools.add_text.desc": "Chèn các khối văn bản sắc nét vào bất kỳ đâu trên trang.",

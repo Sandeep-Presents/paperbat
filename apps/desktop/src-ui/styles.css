@@ -382,6 +382,44 @@ kbd,
   white-space: nowrap;
 }
 
+.doc-tab.dragging {
+  position: relative;
+  z-index: 5;
+  background: var(--bg-panel-elevated);
+  box-shadow: var(--shadow-md);
+  transition: none;
+}
+
+/* Inset, because the scrolling tab strip clips anything outside a tab. */
+.doc-tab.drop-before {
+  box-shadow: inset 3px 0 0 var(--blue);
+}
+
+.doc-tab.drop-after {
+  box-shadow: inset -3px 0 0 var(--blue);
+}
+
+[dir="rtl"] .doc-tab.drop-before {
+  box-shadow: inset -3px 0 0 var(--blue);
+}
+
+[dir="rtl"] .doc-tab.drop-after {
+  box-shadow: inset 3px 0 0 var(--blue);
+}
+
+.doc-tab-rename {
+  width: 150px;
+  min-width: 0;
+  height: 22px;
+  padding: 0 5px;
+  border: 1px solid var(--blue);
+  border-radius: 4px;
+  outline: none;
+  background: var(--bg-input);
+  color: var(--text);
+  font: inherit;
+}
+
 .doc-tab-close {
   border: none;
   background: transparent;
