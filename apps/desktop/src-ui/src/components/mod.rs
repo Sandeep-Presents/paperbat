@@ -4,6 +4,7 @@ pub mod document_studio;
 pub mod home_view;
 pub mod insert_pages_dialog;
 pub mod organize_grid_view;
+pub mod page_context_menu;
 pub mod page_drag;
 pub mod pdf_spaces_view;
 pub mod settings_modal;

@@ -35,7 +35,7 @@ struct InsertRow {
 
 /// Why a page selection was rejected, in terms the dialog can localize.
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum SpecError {
+pub(crate) enum SpecError {
     Empty,
     BadToken(String),
     OutOfRange(u32),
@@ -43,7 +43,8 @@ enum SpecError {
 
 /// Mirror of the backend page-range parser: comma-separated pages and
 /// ranges, whitespace tolerated, reversed ranges kept in written order.
-fn parse_spec(spec: &str, total_pages: u32) -> Result<Vec<u32>, SpecError> {
+/// Shared with the organize grid's select-by-range field.
+pub(crate) fn parse_spec(spec: &str, total_pages: u32) -> Result<Vec<u32>, SpecError> {
     let trimmed = spec.trim();
     if trimmed.is_empty() {
         return Err(SpecError::Empty);
@@ -123,7 +124,13 @@ pub fn InsertPagesDialog(
     let i18n = use_i18n();
     let rows = RwSignal::new(Vec::<InsertRow>::new());
     let next_id = StoredValue::new(1u64);
-    let dest_kind = RwSignal::new(DestKind::After);
+    // Opened "before the first page" arrives as after-page 0; present it
+    // as before page 1, which is the same destination in dialog terms.
+    let dest_kind = RwSignal::new(if initial_after_page == 0 {
+        DestKind::Before
+    } else {
+        DestKind::After
+    });
     let dest_page = RwSignal::new(
         initial_after_page
             .clamp(1, total_pages.get_untracked().max(1))

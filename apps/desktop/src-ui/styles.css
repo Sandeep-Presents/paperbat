@@ -4626,3 +4626,103 @@ kbd,
 }
 .floating-quick-bar .quick-tool-btn:hover::after,
 .floating-quick-bar .quick-tool-btn:focus-visible::after { opacity: 1; }
+
+/* ================= PAGE CONTEXT MENU ================= */
+/* Width, item height, separator height, and padding mirror the constants
+   in components/page_context_menu.rs, which clamps the menu on screen. */
+.page-context-menu-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 130;
+}
+
+.page-context-menu {
+  position: fixed;
+  width: 252px;
+  padding: 6px;
+  background: var(--bg-floating);
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  box-shadow: var(--shadow-lg), var(--specular);
+  display: flex;
+  flex-direction: column;
+  animation: fadeIn 0.1s ease;
+}
+
+.page-context-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  height: 30px;
+  padding: 0 10px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font-family: inherit;
+  font-size: 12.5px;
+  text-align: start;
+  white-space: nowrap;
+  overflow: hidden;
+  cursor: pointer;
+}
+
+.page-context-menu-item span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.page-context-menu-item:hover:not(:disabled),
+.page-context-menu-item:focus-visible:not(:disabled) {
+  background: var(--bg-panel-hover);
+  outline: none;
+}
+
+.page-context-menu-item.danger {
+  color: var(--danger-text);
+}
+
+.page-context-menu-item.danger:hover:not(:disabled),
+.page-context-menu-item.danger:focus-visible:not(:disabled) {
+  background: var(--danger-soft);
+}
+
+.page-context-menu-item:disabled {
+  color: var(--text-faint);
+  cursor: default;
+}
+
+.page-context-menu-sep {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--border-subtle);
+}
+
+/* ================= ORGANIZE TOOLBAR FIELDS ================= */
+.organize-inline-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.organize-inline-input {
+  width: 64px;
+  padding: 5px 8px;
+  font-size: 12px;
+}
+
+.organize-inline-input.wide {
+  width: 110px;
+}
+
+.organize-toolbar-error {
+  margin: 0;
+  padding: 7px 20px;
+  background: var(--danger-soft);
+  border-bottom: 1px solid var(--danger-border);
+  color: var(--danger-text);
+  font-size: 12.5px;
+}

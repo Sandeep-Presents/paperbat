@@ -1,6 +1,7 @@
 use crate::components::cert_sign_modal::{Appearance, CertSignChoice, CertSignModal};
 use crate::components::insert_pages_dialog::InsertPagesDialog;
 use crate::components::organize_grid_view::OrganizeGridView;
+use crate::components::page_context_menu::{PageContextMenu, PageMenuItem, PageMenuState};
 use crate::components::page_drag::{DragAxis, PageDrag, apply_slot_move};
 use crate::components::signature_modal::SignatureModal;
 use crate::i18n::use_i18n;
@@ -848,6 +849,11 @@ pub fn DocumentStudio(
     let thumb_drag = PageDrag::new("thumb", DragAxis::Vertical, ".thumb-list");
     let grid_drag_active = RwSignal::new(false);
     let grid_drag_cancel = RwSignal::new(0u32);
+    // Right-click menu on thumbnail cards, plus the organize grid's menu
+    // mirror so Escape closes an open menu before anything else.
+    let thumb_menu = RwSignal::new(None::<PageMenuState>);
+    let grid_menu_open = RwSignal::new(false);
+    let grid_menu_cancel = RwSignal::new(0u32);
     let (presentation_mode, set_presentation_mode) = signal(false);
 
     // Resizable left & right drawer widths (persisted in localStorage, double-click handle to reset)
@@ -1584,7 +1590,9 @@ pub fn DocumentStudio(
         });
     });
 
-    let open_print_modal = move || {
+    // `preset_pages` opens the dialog on a custom range of source pages
+    // (print this page / the selected pages from a context menu).
+    let open_print_modal_preset = move |preset_pages: Option<Vec<u32>>| {
         let total = pages.with_untracked(Vec::len).max(1);
         let view_rect = viewer_ref
             .get_untracked()
@@ -1625,17 +1633,32 @@ pub fn DocumentStudio(
         set_print_current_view_rect.set(view_rect);
         set_print_current_view_page.set(current_source_page.get_untracked());
         set_print_current_view_rot.set(current_rotate_delta.get_untracked());
-        set_print_page_range.set(if total == 1 {
-            "1".to_string()
-        } else {
-            format!("1-{total}")
-        });
+        match preset_pages.filter(|list| !list.is_empty()) {
+            Some(list) => {
+                set_print_page_scope.set("range".to_string());
+                set_print_page_range.set(
+                    list.iter()
+                        .map(ToString::to_string)
+                        .collect::<Vec<_>>()
+                        .join(","),
+                );
+            }
+            None => {
+                set_print_page_range.set(if total == 1 {
+                    "1".to_string()
+                } else {
+                    format!("1-{total}")
+                });
+            }
+        }
         set_print_preview_idx.set(0);
         set_print_preview_url.set(None);
         set_print_sheet_pages.set(Vec::new());
         set_print_modal_open.set(true);
         refresh_printers();
     };
+
+    let open_print_modal = move || open_print_modal_preset(None);
 
     let load_signatures = move || {
         let path = tab.with_untracked(|t| t.meta.file_path.clone());
@@ -1751,6 +1774,46 @@ pub fn DocumentStudio(
                 *c = max_idx;
             }
         });
+        set_dirty_order.set(true);
+    };
+
+    // Local page operations for the thumbnail context menu; like the
+    // drawer buttons they edit the page list and mark the order dirty.
+    let rotate_page_by = move |idx: usize, delta: i32| {
+        set_pages.update(|list| {
+            if let Some(p) = list.get_mut(idx) {
+                p.rotate_delta = (p.rotate_delta + delta).rem_euclid(360);
+            }
+        });
+        set_dirty_order.set(true);
+    };
+
+    let duplicate_page = move |idx: usize| {
+        let stamp = js_sys::Date::now() as u64;
+        let rand_part = (js_sys::Math::random() * 1_000_000.0) as u32;
+        set_pages.update(|list| {
+            if let Some(item) = list.get(idx).cloned() {
+                let copy = OrganizeGridItem {
+                    id: format!("{}-dup-{stamp}-{rand_part}", item.id),
+                    source_page: item.source_page,
+                    rotate_delta: item.rotate_delta,
+                };
+                list.insert(idx + 1, copy);
+            }
+        });
+        set_dirty_order.set(true);
+    };
+
+    let move_page_to = move |idx: usize, target: usize| {
+        let len = pages.with_untracked(Vec::len);
+        if idx >= len || target >= len || idx == target {
+            return;
+        }
+        set_pages.update(|list| {
+            let item = list.remove(idx);
+            list.insert(target, item);
+        });
+        set_active_index.set(target);
         set_dirty_order.set(true);
     };
 
@@ -2533,6 +2596,15 @@ pub fn DocumentStudio(
                 return;
             }
             if key == "Escape" {
+                // An open page context menu closes before anything else.
+                if thumb_menu.get_untracked().is_some() {
+                    thumb_menu.set(None);
+                    return;
+                }
+                if grid_menu_open.get_untracked() {
+                    grid_menu_cancel.update(|n| *n = n.wrapping_add(1));
+                    return;
+                }
                 // A moving page drag is cancelled before anything closes.
                 if thumb_drag.is_active() {
                     thumb_drag.cancel();
@@ -3429,6 +3501,123 @@ pub fn DocumentStudio(
             }
             set_busy.try_set(false);
         });
+    };
+
+    // Right-click menu for one thumbnail card. Insert, extract, and print
+    // act on the saved file through the existing handlers; delete,
+    // duplicate, rotate, and move edit the local page list like the
+    // drawer buttons do.
+    let open_thumb_menu = move |idx: usize, x: f64, y: f64| {
+        let list = pages.get_untracked();
+        let Some(item) = list.get(idx) else {
+            return;
+        };
+        let total = list.len();
+        let source_page = item.source_page;
+        let is_busy = busy.get_untracked();
+        let after = idx as u32;
+        set_active_index.set(idx);
+
+        let items = vec![
+            PageMenuItem::new(
+                i18n.t("org.menu_insert_blank_before", "Insert blank page before"),
+                Callback::new(move |_| handle_insert_blank_page(after)),
+            )
+            .icon(IC_PLUS)
+            .disabled(is_busy),
+            PageMenuItem::new(
+                i18n.t("org.menu_insert_blank_after", "Insert blank page after"),
+                Callback::new(move |_| handle_insert_blank_page(after + 1)),
+            )
+            .icon(IC_PLUS)
+            .disabled(is_busy),
+            PageMenuItem::new(
+                i18n.t(
+                    "org.menu_insert_file_before",
+                    "Insert pages from file before...",
+                ),
+                Callback::new(move |_| handle_insert_from_file(after)),
+            )
+            .icon(IC_FILE_PLUS)
+            .disabled(is_busy),
+            PageMenuItem::new(
+                i18n.t(
+                    "org.menu_insert_file_after",
+                    "Insert pages from file after...",
+                ),
+                Callback::new(move |_| handle_insert_from_file(after + 1)),
+            )
+            .icon(IC_FILE_PLUS)
+            .disabled(is_busy),
+            PageMenuItem::new(
+                i18n.t("org.menu_scan_before", "Scan page before"),
+                Callback::new(move |_| handle_scan_insert_page(after)),
+            )
+            .icon(IC_SCANNER)
+            .disabled(is_busy),
+            PageMenuItem::new(
+                i18n.t("org.menu_scan_after", "Scan page after"),
+                Callback::new(move |_| handle_scan_insert_page(after + 1)),
+            )
+            .icon(IC_SCANNER)
+            .disabled(is_busy),
+            PageMenuItem::new(
+                i18n.t("org.del_page", "Delete page"),
+                Callback::new(move |_| delete_page(idx)),
+            )
+            .icon(IC_TRASH)
+            .danger()
+            .separator_before()
+            .disabled(is_busy || total <= 1),
+            PageMenuItem::new(
+                i18n.t("org.menu_extract_page", "Extract page..."),
+                Callback::new(move |_| handle_extract_selected(vec![source_page])),
+            )
+            .icon(IC_EXPORT)
+            .disabled(is_busy),
+            PageMenuItem::new(
+                i18n.t("org.dup_page", "Duplicate page"),
+                Callback::new(move |_| duplicate_page(idx)),
+            )
+            .icon(IC_COPY)
+            .disabled(is_busy),
+            PageMenuItem::new(
+                i18n.t("org.rotate_left", "Rotate Left"),
+                Callback::new(move |_| rotate_page_by(idx, -90)),
+            )
+            .icon(IC_ROTATE_CCW)
+            .disabled(is_busy),
+            PageMenuItem::new(
+                i18n.t("org.rotate_right", "Rotate Right"),
+                Callback::new(move |_| rotate_page_by(idx, 90)),
+            )
+            .icon(IC_ROTATE_CW)
+            .disabled(is_busy),
+            PageMenuItem::new(
+                i18n.t("org.menu_move_to_start", "Move to start"),
+                Callback::new(move |_| move_page_to(idx, 0)),
+            )
+            .icon(IC_CHEVRON_UP)
+            .disabled(is_busy || idx == 0),
+            PageMenuItem::new(
+                i18n.t("org.menu_move_to_end", "Move to end"),
+                Callback::new(move |_| move_page_to(idx, total - 1)),
+            )
+            .icon(IC_CHEVRON_DOWN)
+            .disabled(is_busy || idx + 1 >= total),
+            PageMenuItem::new(
+                i18n.t("org.menu_print_page", "Print page..."),
+                Callback::new(move |_| open_print_modal_preset(Some(vec![source_page]))),
+            )
+            .icon(IC_PRINT)
+            .separator_before(),
+            PageMenuItem::new(
+                i18n.t("org.menu_properties", "Document properties..."),
+                Callback::new(move |_| set_right_tab.set(Some(RightDrawerTab::Metadata))),
+            )
+            .icon(IC_INFO),
+        ];
+        thumb_menu.set(Some(PageMenuState { x, y, items }));
     };
 
     let handle_merge = move |_| {
@@ -7468,6 +7657,15 @@ pub fn DocumentStudio(
                                                         }
                                                         scroll_to_page(idx);
                                                     }
+                                                    on:contextmenu=move |ev: leptos::ev::MouseEvent| {
+                                                        ev.prevent_default();
+                                                        ev.stop_propagation();
+                                                        open_thumb_menu(
+                                                            idx,
+                                                            ev.client_x() as f64,
+                                                            ev.client_y() as f64,
+                                                        );
+                                                    }
                                                 >
                                                     <div class="thumb-preview">
                                                         {move || {
@@ -8151,12 +8349,23 @@ pub fn DocumentStudio(
                     on_extract_selected=Callback::new(move |nums: Vec<u32>| {
                         handle_extract_selected(nums);
                     })
+                    on_print_pages=Callback::new(move |nums: Vec<u32>| {
+                        open_print_modal_preset(Some(nums));
+                    })
+                    on_open_properties=Callback::new(move |_| {
+                        set_organize_grid_open.set(false);
+                        set_right_tab.set(Some(RightDrawerTab::Metadata));
+                    })
                     on_save=Callback::new(move |_| handle_save_organized_live())
                     on_close=Callback::new(move |_| set_organize_grid_open.set(false))
                     drag_active=grid_drag_active
                     drag_cancel=grid_drag_cancel
+                    menu_open=grid_menu_open
+                    menu_cancel=grid_menu_cancel
                 />
             </Show>
+
+            <PageContextMenu state=thumb_menu />
 
             // Insert Pages from Files dialog (above the organize grid)
             <Show when=move || insert_dialog_open.get()>
