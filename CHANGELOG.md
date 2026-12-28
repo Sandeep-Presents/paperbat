@@ -2,6 +2,10 @@
 
 All notable changes to Paperbat are documented in this file.
 
+## Unreleased
+
+- **Word to PDF tool and richer .docx conversion (`crates/pdf-core/src/convert.rs`, `tool_registry.rs`, `app.rs`, `tauri_api.rs`, `home_view.rs`, `locales/*.json`)**: Added an explicit "Word to PDF (.docx)" tool (pick a Word file, pick where to save, clear success/error status) and split the old "Create & Convert" tool category into "Create" (Word to PDF, Images to PDF, Create PDF from Scan, Create from Template, OCR) and "Export" (Word/Markdown/HTML/PNG-JPEG export), with category titles and 5 new keys translated in all 21 locales (1,011/1,011 keys); pinned tools and search are unchanged. The converter now carries heading levels, bullet/numbered lists (including nested lettering), paragraph alignment (left/center/right/justified) and RTL direction with embedded system-font shaping, simple bordered tables with cell shading and column spans, and embedded `word/media` images, honouring section page size/margins; plain-paragraph documents convert as before.
+
 ## 1.1.7
 
 ### Arabic-script offline OCR, localized RTL templates, Split by Bookmarks, Organize upgrades, macOS polish & engine fixes

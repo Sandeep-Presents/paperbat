@@ -699,6 +699,49 @@ pub fn App() -> impl IntoView {
         });
     });
 
+    let word_to_pdf_cb = Callback::new(move |_: ()| {
+        wasm_bindgen_futures::spawn_local(async move {
+            let Some(input) = tauri_api::pick_docx().await else {
+                return;
+            };
+            let default_name = input
+                .rsplit(['/', '\\'])
+                .next()
+                .unwrap_or("document.docx")
+                .trim_end_matches(".docx")
+                .trim_end_matches(".DOCX")
+                .to_string()
+                + ".pdf";
+            if let Some(out) = tauri_api::pick_save_pdf(&default_name).await {
+                set_status.set(StatusMsg {
+                    kind: StatusKind::Idle,
+                    text: i18n.t("status.converting_docx", "Converting Word document…"),
+                });
+                match tauri_api::docx_to_pdf(&input, &out).await {
+                    Ok(pages) => {
+                        set_status.set(StatusMsg {
+                            kind: StatusKind::Ok,
+                            text: i18n.tf(
+                                "status.created_word_pdf",
+                                "Created {pages}-page PDF from Word document",
+                                &[("pages", &pages.to_string())],
+                            ),
+                        });
+                        open_path_with_tool(out, None);
+                    }
+                    Err(err) => set_status.set(StatusMsg {
+                        kind: StatusKind::Err,
+                        text: i18n.tf(
+                            "status.err_convert_docx",
+                            "Could not convert Word document: {err}",
+                            &[("err", &err)],
+                        ),
+                    }),
+                }
+            }
+        });
+    });
+
     let scan_to_pdf_cb = Callback::new(move |_: ()| {
         set_status.set(StatusMsg {
             kind: StatusKind::Idle,
@@ -1135,7 +1178,13 @@ pub fn App() -> impl IntoView {
         let dirty_tabs: Vec<(String, String, String)> = tabs.with_untracked(|list| {
             list.iter()
                 .filter(|t| t.dirty)
-                .map(|t| (t.id.clone(), t.meta.file_path.clone(), t.original_path.clone()))
+                .map(|t| {
+                    (
+                        t.id.clone(),
+                        t.meta.file_path.clone(),
+                        t.original_path.clone(),
+                    )
+                })
                 .collect()
         });
         wasm_bindgen_futures::spawn_local(async move {
@@ -1520,6 +1569,7 @@ pub fn App() -> impl IntoView {
             "home" => set_active_tab_id.set("home".to_string()),
             "combine" => combine_files_cb.run(()),
             "images_to_pdf" => images_to_pdf_cb.run(()),
+            "word_to_pdf" => word_to_pdf_cb.run(()),
             "scan_to_pdf" => scan_to_pdf_cb.run(()),
             "create_template" => set_active_tab_id.set("home".to_string()),
             "default_app" => set_default_app_cb.run(()),
@@ -1932,6 +1982,7 @@ pub fn App() -> impl IntoView {
                             on_clear_recent=clear_recents_cb
                             on_combine_files=combine_files_cb
                             on_images_to_pdf=images_to_pdf_cb
+                            on_word_to_pdf=word_to_pdf_cb
                             on_scan_to_pdf=scan_to_pdf_cb
                             on_create_sample=create_sample_cb
                             on_create_template=create_template_cb

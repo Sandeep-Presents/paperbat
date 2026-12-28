@@ -462,6 +462,19 @@ pub async fn pick_open_pdf() -> Option<String> {
     normalize_selected_path(val.as_str()?.to_string()).await
 }
 
+/// Pick one Word (.docx) document for the Word to PDF tool.
+pub async fn pick_docx() -> Option<String> {
+    let args = serde_json::json!({
+        "options": {
+            "multiple": false,
+            "directory": false,
+            "filters": [{ "name": "Word Documents (.docx)", "extensions": ["docx"] }]
+        }
+    });
+    let val: serde_json::Value = tauri_invoke("plugin:dialog|open", &args).await.ok()?;
+    normalize_selected_path(val.as_str()?.to_string()).await
+}
+
 pub async fn pick_multiple_pdfs() -> Vec<String> {
     let args = serde_json::json!({
         "options": {
