@@ -73,7 +73,13 @@ pub fn protect_pdf(
     owner_password: Option<&str>,
     output: &Path,
 ) -> Result<()> {
-    protect_pdf_with_permissions(input, user_password, owner_password, output, ProtectPermissions::default())
+    protect_pdf_with_permissions(
+        input,
+        user_password,
+        owner_password,
+        output,
+        ProtectPermissions::default(),
+    )
 }
 
 /// Encrypt a PDF with explicit viewer permission flags.
