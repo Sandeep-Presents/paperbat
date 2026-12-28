@@ -934,5 +934,16 @@
   "studio.ocr.scope_current": "Page actuelle",
   "studio.ocr.scope_range": "Plage de pages",
   "studio.ocr.title": "OCR hors ligne (PDF interrogeable)",
-  "studio.tool_ocr": "Reconnaître le texte (OCR hors ligne)"
+  "studio.tool_ocr": "Reconnaître le texte (OCR hors ligne)",
+  "studio.ocr.engine_ppocr": "Intégré (PP-OCR, écriture arabe)",
+  "studio.ocr.pack_missing": "L'OCR arabe, persan, ourdou et kurde sorani utilise un pack de modèles téléchargeable. Il est stocké sur cet appareil et fonctionne ensuite hors ligne.",
+  "studio.ocr.pack_download": "Télécharger le pack de modèles (~{size})",
+  "studio.ocr.pack_downloading": "Téléchargement du pack de modèles : {file} ({pct}%)...",
+  "studio.ocr.pack_cancel": "Annuler le téléchargement",
+  "studio.ocr.pack_installed_verified": "Le pack de modèles d'écriture arabe est installé et vérifié.",
+  "studio.ocr.pack_installed_unverified": "Le pack de modèles d'écriture arabe est présent mais incomplet ou non vérifié. Téléchargez-le à nouveau pour le réparer.",
+  "studio.ocr.pack_redownload": "Retélécharger / mettre à jour le pack de modèles",
+  "studio.ocr.pack_error": "Échec du téléchargement du pack de modèles : {error}",
+  "studio.ocr.pack_cancelled": "Téléchargement du pack de modèles annulé.",
+  "studio.ocr.pack_dir": "Dossier des modèles : {dir}"
 }

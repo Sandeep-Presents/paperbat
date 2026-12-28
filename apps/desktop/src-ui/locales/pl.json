@@ -934,5 +934,16 @@
   "studio.ocr.scope_current": "Bieżąca strona",
   "studio.ocr.scope_range": "Zakres stron",
   "studio.ocr.title": "OCR offline (przeszukiwalny PDF)",
-  "studio.tool_ocr": "Rozpoznaj tekst (OCR offline)"
+  "studio.tool_ocr": "Rozpoznaj tekst (OCR offline)",
+  "studio.ocr.engine_ppocr": "Wbudowany (PP-OCR, pismo arabskie)",
+  "studio.ocr.pack_missing": "OCR arabski, perski, urdu i kurdyjski sorani używa pobieralnego pakietu modeli. Jest zapisywany na tym urządzeniu i potem działa offline.",
+  "studio.ocr.pack_download": "Pobierz pakiet modeli (~{size})",
+  "studio.ocr.pack_downloading": "Pobieranie pakietu modeli: {file} ({pct}%)...",
+  "studio.ocr.pack_cancel": "Anuluj pobieranie",
+  "studio.ocr.pack_installed_verified": "Pakiet modeli pisma arabskiego jest zainstalowany i zweryfikowany.",
+  "studio.ocr.pack_installed_unverified": "Pakiet modeli pisma arabskiego jest obecny, ale niekompletny lub niezweryfikowany. Pobierz go ponownie, aby go naprawić.",
+  "studio.ocr.pack_redownload": "Pobierz ponownie / zaktualizuj pakiet modeli",
+  "studio.ocr.pack_error": "Pobieranie pakietu modeli nie powiodło się: {error}",
+  "studio.ocr.pack_cancelled": "Pobieranie pakietu modeli anulowane.",
+  "studio.ocr.pack_dir": "Folder modeli: {dir}"
 }

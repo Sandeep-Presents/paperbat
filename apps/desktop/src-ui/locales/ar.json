@@ -934,5 +934,16 @@
   "studio.ocr.scope_current": "الصفحة الحالية",
   "studio.ocr.scope_range": "نطاق الصفحات",
   "studio.ocr.title": "OCR دون اتصال (PDF قابل للبحث)",
-  "studio.tool_ocr": "التعرف على النص (OCR دون اتصال)"
+  "studio.tool_ocr": "التعرف على النص (OCR دون اتصال)",
+  "studio.ocr.engine_ppocr": "مدمج (PP-OCR، الخط العربي)",
+  "studio.ocr.pack_missing": "يستخدم التعرف الضوئي للعربية والفارسية والأردية والكردية السورانية حزمة نماذج قابلة للتنزيل. تُحفظ على هذا الجهاز وتعمل بعدها دون اتصال.",
+  "studio.ocr.pack_download": "تنزيل حزمة النماذج (~{size})",
+  "studio.ocr.pack_downloading": "جارٍ تنزيل حزمة النماذج: {file} ({pct}%)...",
+  "studio.ocr.pack_cancel": "إلغاء التنزيل",
+  "studio.ocr.pack_installed_verified": "حزمة نماذج الخط العربي مثبّتة وموثّقة.",
+  "studio.ocr.pack_installed_unverified": "حزمة نماذج الخط العربي موجودة لكنها ناقصة أو غير موثّقة. نزّلها مجدداً لإصلاحها.",
+  "studio.ocr.pack_redownload": "إعادة تنزيل / تحديث حزمة النماذج",
+  "studio.ocr.pack_error": "فشل تنزيل حزمة النماذج: {error}",
+  "studio.ocr.pack_cancelled": "أُلغي تنزيل حزمة النماذج.",
+  "studio.ocr.pack_dir": "مجلد النماذج: {dir}"
 }

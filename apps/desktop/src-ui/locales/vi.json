@@ -934,5 +934,16 @@
   "studio.ocr.scope_current": "Trang hiện tại",
   "studio.ocr.scope_range": "Phạm vi trang",
   "studio.ocr.title": "OCR ngoại tuyến (PDF có thể tìm kiếm)",
-  "studio.tool_ocr": "Nhận dạng văn bản (OCR ngoại tuyến)"
+  "studio.tool_ocr": "Nhận dạng văn bản (OCR ngoại tuyến)",
+  "studio.ocr.engine_ppocr": "Tích hợp (PP-OCR, chữ Ả Rập)",
+  "studio.ocr.pack_missing": "OCR tiếng Ả Rập, Ba Tư, Urdu và Kurd Sorani dùng gói mô hình có thể tải xuống. Gói được lưu trên thiết bị này và sau đó hoạt động ngoại tuyến.",
+  "studio.ocr.pack_download": "Tải gói mô hình (~{size})",
+  "studio.ocr.pack_downloading": "Đang tải gói mô hình: {file} ({pct}%)...",
+  "studio.ocr.pack_cancel": "Hủy tải xuống",
+  "studio.ocr.pack_installed_verified": "Gói mô hình chữ Ả Rập đã được cài đặt và xác minh.",
+  "studio.ocr.pack_installed_unverified": "Gói mô hình chữ Ả Rập đã có nhưng chưa đầy đủ hoặc chưa xác minh. Hãy tải lại để sửa.",
+  "studio.ocr.pack_redownload": "Tải lại / cập nhật gói mô hình",
+  "studio.ocr.pack_error": "Tải gói mô hình thất bại: {error}",
+  "studio.ocr.pack_cancelled": "Đã hủy tải gói mô hình.",
+  "studio.ocr.pack_dir": "Thư mục mô hình: {dir}"
 }

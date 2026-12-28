@@ -14,6 +14,19 @@ use leptos::prelude::*;
 use std::collections::HashMap;
 use wasm_bindgen::{JsCast, JsValue};
 
+/// True when an OCR language value (possibly compound, e.g. `ara+eng`) targets
+/// an Arabic-script language served by the PP-OCR model pack.
+fn ocr_lang_needs_ppocr(lang: &str) -> bool {
+    lang.split('+').any(|part| {
+        let base = part.trim().to_ascii_lowercase();
+        let base = base.split('-').next().unwrap_or("");
+        matches!(
+            base,
+            "ara" | "fas" | "per" | "urd" | "ckb" | "ar" | "fa" | "ur"
+        )
+    })
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum StudioToolId {
     Summary,
@@ -994,6 +1007,11 @@ pub fn DocumentStudio(
     let (ocr_dpi, set_ocr_dpi) = signal::<u32>(220);
     let (ocr_force, set_ocr_force) = signal(false);
     let (ocr_progress, set_ocr_progress) = signal::<Option<(u32, u32, String)>>(None);
+    // PP-OCR Arabic-script model pack download state.
+    let (ppocr_downloading, set_ppocr_downloading) = signal(false);
+    let (ppocr_dl_progress, set_ppocr_dl_progress) =
+        signal::<Option<tauri_api::OcrModelsProgress>>(None);
+    let (ppocr_dl_error, set_ppocr_dl_error) = signal::<Option<String>>(None);
 
     Effect::new(move |_| {
         if active_tool.get() == Some(StudioToolId::Ocr) && ocr_status_info.with_untracked(Option::is_none) {
@@ -1019,6 +1037,53 @@ pub fn DocumentStudio(
             }
         });
     });
+
+    Effect::new(move |_| {
+        tauri_api::listen_ocr_models_progress(move |progress| {
+            let _ = set_ppocr_dl_progress.try_set(Some(progress));
+        });
+    });
+
+    let handle_download_ppocr = move |_| {
+        if ppocr_downloading.get_untracked() {
+            return;
+        }
+        set_ppocr_downloading.set(true);
+        set_ppocr_dl_error.set(None);
+        set_ppocr_dl_progress.set(None);
+        wasm_bindgen_futures::spawn_local(async move {
+            match tauri_api::download_ppocr_pack().await {
+                Ok(_) => {
+                    // Refresh the full OCR status so the engine list, the
+                    // language presets, and the pack state all reflect the pack.
+                    if let Ok(st) = tauri_api::ocr_status().await {
+                        set_ocr_status_info.try_set(Some(st));
+                    }
+                }
+                Err(err) if err == "cancelled" => {
+                    set_ppocr_dl_error.try_set(Some(i18n.t(
+                        "studio.ocr.pack_cancelled",
+                        "Model pack download cancelled.",
+                    )));
+                }
+                Err(err) => {
+                    set_ppocr_dl_error.try_set(Some(i18n.tf(
+                        "studio.ocr.pack_error",
+                        "Model pack download failed: {error}",
+                        &[("error", &err)],
+                    )));
+                }
+            }
+            let _ = set_ppocr_dl_progress.try_set(None);
+            let _ = set_ppocr_downloading.try_set(false);
+        });
+    };
+
+    let handle_cancel_ppocr = move |_| {
+        wasm_bindgen_futures::spawn_local(async move {
+            let _ = tauri_api::cancel_ppocr_download().await;
+        });
+    };
 
     let handle_run_ocr = move |_| {
         let path = tab.with_untracked(|t| t.meta.file_path.clone());
@@ -5239,6 +5304,7 @@ pub fn DocumentStudio(
                                         >
                                             <option value="auto">{move || i18n.t("studio.ocr.engine_auto", "Auto (recommended)")}</option>
                                             <option value="ocrs">{move || i18n.t("studio.ocr.engine_ocrs", "Built-in (ocrs, Western Latin)")}</option>
+                                            <option value="ppocr">{move || i18n.t("studio.ocr.engine_ppocr", "Built-in (PP-OCR, Arabic script)")}</option>
                                             <option value="tesseract">{move || i18n.t("studio.ocr.engine_tesseract", "Tesseract OCR")}</option>
                                             <option value="windows">{move || i18n.t("studio.ocr.engine_windows", "Windows OCR")}</option>
                                         </select>
@@ -5278,6 +5344,142 @@ pub fn DocumentStudio(
                                             }}
                                         </datalist>
                                     </div>
+                                    <Show when=move || {
+                                        ocr_engine.get() == "ppocr"
+                                            || (ocr_engine.get() == "auto"
+                                                && ocr_lang_needs_ppocr(&ocr_lang.get()))
+                                    }>
+                                        <div style="border:1px solid var(--border);border-radius:8px;padding:8px;display:flex;flex-direction:column;gap:6px">
+                                            {move || {
+                                                let pack = ocr_status_info
+                                                    .get()
+                                                    .map(|st| st.ppocr_pack);
+                                                let downloading = ppocr_downloading.get();
+                                                let size_label = pack
+                                                    .as_ref()
+                                                    .map(|p| p.total_bytes)
+                                                    .filter(|b| *b > 0)
+                                                    .map(|b| {
+                                                        format!("{:.1} MB", b as f64 / 1_048_576.0)
+                                                    })
+                                                    .unwrap_or_else(|| "13.2 MB".to_string());
+                                                if downloading {
+                                                    let (file, pct) = ppocr_dl_progress
+                                                        .get()
+                                                        .map(|p| {
+                                                            let pct = if p.total > 0 {
+                                                                (p.downloaded as f64
+                                                                    / p.total as f64
+                                                                    * 100.0)
+                                                                    .round()
+                                                                    as u32
+                                                            } else {
+                                                                0
+                                                            };
+                                                            (p.file, pct.min(100))
+                                                        })
+                                                        .unwrap_or_default();
+                                                    view! {
+                                                        <div style="font-size:11.5px;color:var(--blue)">
+                                                            {i18n.tf(
+                                                                "studio.ocr.pack_downloading",
+                                                                "Downloading model pack: {file} ({pct}%)...",
+                                                                &[
+                                                                    ("file", &file),
+                                                                    ("pct", &pct.to_string()),
+                                                                ],
+                                                            )}
+                                                        </div>
+                                                        <div style="height:6px;border-radius:3px;background:var(--border);overflow:hidden">
+                                                            <div style=format!(
+                                                                "height:100%;width:{pct}%;background:var(--blue)"
+                                                            )></div>
+                                                        </div>
+                                                        <button
+                                                            type="button"
+                                                            class="btn btn-sm"
+                                                            on:click=handle_cancel_ppocr
+                                                        >
+                                                            {i18n.t("studio.ocr.pack_cancel", "Cancel download")}
+                                                        </button>
+                                                    }
+                                                    .into_any()
+                                                } else if pack.as_ref().is_some_and(|p| p.verified) {
+                                                    view! {
+                                                        <div style="font-size:11.5px;color:var(--text-muted);line-height:1.35">
+                                                            {i18n.t(
+                                                                "studio.ocr.pack_installed_verified",
+                                                                "Arabic-script model pack is installed and verified.",
+                                                            )}
+                                                        </div>
+                                                        <button
+                                                            type="button"
+                                                            class="btn btn-sm"
+                                                            on:click=handle_download_ppocr
+                                                        >
+                                                            {i18n.t(
+                                                                "studio.ocr.pack_redownload",
+                                                                "Re-download / update model pack",
+                                                            )}
+                                                        </button>
+                                                    }
+                                                    .into_any()
+                                                } else {
+                                                    let installed = pack
+                                                        .as_ref()
+                                                        .is_some_and(|p| p.installed);
+                                                    view! {
+                                                        <div style="font-size:11.5px;color:var(--text-muted);line-height:1.35">
+                                                            {if installed {
+                                                                i18n.t(
+                                                                    "studio.ocr.pack_installed_unverified",
+                                                                    "The Arabic-script model pack is present but incomplete or not verified. Download it again to repair it.",
+                                                                )
+                                                            } else {
+                                                                i18n.t(
+                                                                    "studio.ocr.pack_missing",
+                                                                    "Arabic, Persian, Urdu, and Kurdish Sorani OCR use a downloadable model pack. It is stored on this device and works offline afterwards.",
+                                                                )
+                                                            }}
+                                                        </div>
+                                                        <button
+                                                            type="button"
+                                                            class="btn btn-primary"
+                                                            on:click=handle_download_ppocr
+                                                        >
+                                                            {i18n.tf(
+                                                                "studio.ocr.pack_download",
+                                                                "Download model pack (~{size})",
+                                                                &[("size", &size_label)],
+                                                            )}
+                                                        </button>
+                                                    }
+                                                    .into_any()
+                                                }
+                                            }}
+                                            <Show when=move || ppocr_dl_error.get().is_some()>
+                                                <div style="font-size:11.5px;color:var(--danger);line-height:1.35">
+                                                    {move || ppocr_dl_error.get().unwrap_or_default()}
+                                                </div>
+                                            </Show>
+                                            {move || {
+                                                ocr_status_info
+                                                    .get()
+                                                    .and_then(|st| st.ppocr_pack.models_dir)
+                                                    .map(|dir| {
+                                                        view! {
+                                                            <div style="font-size:10.5px;color:var(--text-muted);word-break:break-all">
+                                                                {i18n.tf(
+                                                                    "studio.ocr.pack_dir",
+                                                                    "Models folder: {dir}",
+                                                                    &[("dir", &dir)],
+                                                                )}
+                                                            </div>
+                                                        }
+                                                    })
+                                            }}
+                                        </div>
+                                    </Show>
                                     <div>
                                         <label>{move || i18n.t("studio.ocr.scope", "Pages")}</label>
                                         <select
@@ -5341,7 +5543,14 @@ pub fn DocumentStudio(
                                     <button
                                         type="button"
                                         class="btn btn-primary"
-                                        disabled=move || busy.get() || ocr_status_info.get().is_some_and(|s| !s.available)
+                                        disabled=move || {
+                                            busy.get()
+                                                || ocr_status_info.get().is_some_and(|s| !s.available)
+                                                || (ocr_engine.get() == "ppocr"
+                                                    && ocr_status_info
+                                                        .get()
+                                                        .is_some_and(|s| !s.ppocr_pack.installed))
+                                        }
                                         on:click=handle_run_ocr
                                     >
                                         {svg_icon(IC_SEARCH, 13, "currentColor")}

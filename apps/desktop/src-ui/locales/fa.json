@@ -934,5 +934,16 @@
   "studio.ocr.scope_current": "صفحه جاری",
   "studio.ocr.scope_range": "بازه صفحات",
   "studio.ocr.title": "OCR آفلاین (PDF قابل جست‌وجو)",
-  "studio.tool_ocr": "تشخیص متن (OCR آفلاین)"
+  "studio.tool_ocr": "تشخیص متن (OCR آفلاین)",
+  "studio.ocr.engine_ppocr": "داخلی (PP-OCR، خط عربی)",
+  "studio.ocr.pack_missing": "OCR عربی، فارسی، اردو و کردی سورانی از یک بسته مدل قابل دانلود استفاده می‌کند. روی این دستگاه ذخیره می‌شود و پس از آن آفلاین کار می‌کند.",
+  "studio.ocr.pack_download": "دانلود بسته مدل (~{size})",
+  "studio.ocr.pack_downloading": "در حال دانلود بسته مدل: {file} ({pct}%)...",
+  "studio.ocr.pack_cancel": "لغو دانلود",
+  "studio.ocr.pack_installed_verified": "بسته مدل خط عربی نصب و تأیید شده است.",
+  "studio.ocr.pack_installed_unverified": "بسته مدل خط عربی موجود است اما ناقص یا تأییدنشده است. برای تعمیر، دوباره آن را دانلود کنید.",
+  "studio.ocr.pack_redownload": "دانلود دوباره / به‌روزرسانی بسته مدل",
+  "studio.ocr.pack_error": "دانلود بسته مدل ناموفق بود: {error}",
+  "studio.ocr.pack_cancelled": "دانلود بسته مدل لغو شد.",
+  "studio.ocr.pack_dir": "پوشه مدل‌ها: {dir}"
 }

@@ -934,5 +934,16 @@
   "studio.ocr.scope_current": "Rûpela niha",
   "studio.ocr.scope_range": "Rûpela jîr",
   "studio.ocr.title": "OCR ya offline (PDFê lêdanbar)",
-  "studio.tool_ocr": "Nivîsê bînas (OCR ya offline)"
+  "studio.tool_ocr": "Nivîsê bînas (OCR ya offline)",
+  "studio.ocr.engine_ppocr": "Navxweyî (PP-OCR, tîpên erebî)",
+  "studio.ocr.pack_missing": "OCR ya erebî, farisî, urdû û kurdiya soranî pakêtek modelê ya dakêşbar bi kar tîne. Li ser vê amûrê tê tomarkirin û piştre offline dixebite.",
+  "studio.ocr.pack_download": "Pakêta modelê dakêşe (~{size})",
+  "studio.ocr.pack_downloading": "Pakêta modelê tê dakêşandin: {file} ({pct}%)...",
+  "studio.ocr.pack_cancel": "Dakêşandinê betal bike",
+  "studio.ocr.pack_installed_verified": "Pakêta modela tîpên erebî hatiye sazkirin û piştrastkirin.",
+  "studio.ocr.pack_installed_unverified": "Pakêta modela tîpên erebî heye lê ne temam e an nehatiye piştrastkirin. Ji bo çêkirinê dîsa dakêşe.",
+  "studio.ocr.pack_redownload": "Pakêta modelê dîsa dakêşe / nû bike",
+  "studio.ocr.pack_error": "Dakêşandina pakêta modelê bi ser neket: {error}",
+  "studio.ocr.pack_cancelled": "Dakêşandina pakêta modelê hate betalkirin.",
+  "studio.ocr.pack_dir": "Peldanka modelan: {dir}"
 }

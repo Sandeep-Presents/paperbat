@@ -6,6 +6,7 @@ mod android_file_import;
 mod clipboard;
 #[cfg(target_os = "macos")]
 mod macos;
+mod ocr_models;
 mod printing;
 mod scanner;
 mod updater;
@@ -1972,6 +1973,8 @@ pub fn run() {
             cmd_add_sticky_note,
             cmd_ocr_status,
             cmd_ocr_pdf,
+            ocr_models::cmd_download_ppocr_pack,
+            ocr_models::cmd_cancel_ppocr_download,
             cmd_list_annotations,
             cmd_update_annotation,
             cmd_delete_annotation,

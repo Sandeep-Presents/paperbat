@@ -934,5 +934,16 @@
   "studio.ocr.scope_current": "Поточна сторінка",
   "studio.ocr.scope_range": "Діапазон сторінок",
   "studio.ocr.title": "Офлайн-OCR (PDF з розпізнаним текстом)",
-  "studio.tool_ocr": "Розпізнати текст (офлайн OCR)"
+  "studio.tool_ocr": "Розпізнати текст (офлайн OCR)",
+  "studio.ocr.engine_ppocr": "Вбудований (PP-OCR, арабське письмо)",
+  "studio.ocr.pack_missing": "OCR арабською, перською, урду та курдською сорані використовує завантажуваний пакет моделей. Він зберігається на цьому пристрої і потім працює офлайн.",
+  "studio.ocr.pack_download": "Завантажити пакет моделей (~{size})",
+  "studio.ocr.pack_downloading": "Завантаження пакета моделей: {file} ({pct}%)...",
+  "studio.ocr.pack_cancel": "Скасувати завантаження",
+  "studio.ocr.pack_installed_verified": "Пакет моделей арабського письма встановлено та перевірено.",
+  "studio.ocr.pack_installed_unverified": "Пакет моделей арабського письма присутній, але неповний або неперевірений. Завантажте його знову, щоб відновити.",
+  "studio.ocr.pack_redownload": "Завантажити знову / оновити пакет моделей",
+  "studio.ocr.pack_error": "Не вдалося завантажити пакет моделей: {error}",
+  "studio.ocr.pack_cancelled": "Завантаження пакета моделей скасовано.",
+  "studio.ocr.pack_dir": "Папка моделей: {dir}"
 }

@@ -934,5 +934,16 @@
   "studio.ocr.scope_current": "Current page",
   "studio.ocr.scope_range": "Page range",
   "studio.ocr.title": "Offline OCR (Searchable PDF)",
-  "studio.tool_ocr": "Recognize Text (Offline OCR)"
+  "studio.tool_ocr": "Recognize Text (Offline OCR)",
+  "studio.ocr.engine_ppocr": "Built-in (PP-OCR, Arabic script)",
+  "studio.ocr.pack_missing": "Arabic, Persian, Urdu, and Kurdish Sorani OCR use a downloadable model pack. It is stored on this device and works offline afterwards.",
+  "studio.ocr.pack_download": "Download model pack (~{size})",
+  "studio.ocr.pack_downloading": "Downloading model pack: {file} ({pct}%)...",
+  "studio.ocr.pack_cancel": "Cancel download",
+  "studio.ocr.pack_installed_verified": "Arabic-script model pack is installed and verified.",
+  "studio.ocr.pack_installed_unverified": "The Arabic-script model pack is present but incomplete or not verified. Download it again to repair it.",
+  "studio.ocr.pack_redownload": "Re-download / update model pack",
+  "studio.ocr.pack_error": "Model pack download failed: {error}",
+  "studio.ocr.pack_cancelled": "Model pack download cancelled.",
+  "studio.ocr.pack_dir": "Models folder: {dir}"
 }

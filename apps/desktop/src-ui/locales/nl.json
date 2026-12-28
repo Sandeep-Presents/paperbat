@@ -934,5 +934,16 @@
   "studio.ocr.scope_current": "Huidige pagina",
   "studio.ocr.scope_range": "Paginabereik",
   "studio.ocr.title": "Offline-OCR (doorzoekbare PDF)",
-  "studio.tool_ocr": "Tekst herkennen (offline-OCR)"
+  "studio.tool_ocr": "Tekst herkennen (offline-OCR)",
+  "studio.ocr.engine_ppocr": "Ingebouwd (PP-OCR, Arabisch schrift)",
+  "studio.ocr.pack_missing": "OCR voor Arabisch, Perzisch, Urdu en Koerdisch Sorani gebruikt een downloadbaar modelpakket. Het wordt op dit apparaat opgeslagen en werkt daarna offline.",
+  "studio.ocr.pack_download": "Modelpakket downloaden (~{size})",
+  "studio.ocr.pack_downloading": "Modelpakket downloaden: {file} ({pct}%)...",
+  "studio.ocr.pack_cancel": "Download annuleren",
+  "studio.ocr.pack_installed_verified": "Het modelpakket voor Arabisch schrift is geïnstalleerd en geverifieerd.",
+  "studio.ocr.pack_installed_unverified": "Het modelpakket voor Arabisch schrift is aanwezig maar onvolledig of niet geverifieerd. Download het opnieuw om het te herstellen.",
+  "studio.ocr.pack_redownload": "Modelpakket opnieuw downloaden / bijwerken",
+  "studio.ocr.pack_error": "Downloaden van modelpakket mislukt: {error}",
+  "studio.ocr.pack_cancelled": "Downloaden van modelpakket geannuleerd.",
+  "studio.ocr.pack_dir": "Modelmap: {dir}"
 }

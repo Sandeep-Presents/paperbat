@@ -934,5 +934,16 @@
   "studio.ocr.scope_current": "Halaman saat ini",
   "studio.ocr.scope_range": "Rentang halaman",
   "studio.ocr.title": "OCR luring (PDF yang dapat dicari)",
-  "studio.tool_ocr": "Kenali teks (OCR luring)"
+  "studio.tool_ocr": "Kenali teks (OCR luring)",
+  "studio.ocr.engine_ppocr": "Bawaan (PP-OCR, aksara Arab)",
+  "studio.ocr.pack_missing": "OCR bahasa Arab, Persia, Urdu, dan Kurdi Sorani menggunakan paket model yang dapat diunduh. Paket ini disimpan di perangkat ini dan berfungsi luring setelahnya.",
+  "studio.ocr.pack_download": "Unduh paket model (~{size})",
+  "studio.ocr.pack_downloading": "Mengunduh paket model: {file} ({pct}%)...",
+  "studio.ocr.pack_cancel": "Batalkan unduhan",
+  "studio.ocr.pack_installed_verified": "Paket model aksara Arab terpasang dan terverifikasi.",
+  "studio.ocr.pack_installed_unverified": "Paket model aksara Arab ada tetapi tidak lengkap atau belum terverifikasi. Unduh lagi untuk memperbaikinya.",
+  "studio.ocr.pack_redownload": "Unduh ulang / perbarui paket model",
+  "studio.ocr.pack_error": "Unduhan paket model gagal: {error}",
+  "studio.ocr.pack_cancelled": "Unduhan paket model dibatalkan.",
+  "studio.ocr.pack_dir": "Folder model: {dir}"
 }

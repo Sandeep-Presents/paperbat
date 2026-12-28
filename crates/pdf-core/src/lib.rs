@@ -135,8 +135,10 @@ pub use ocr::{
 pub use ocr_ppocr::PpOcrEngine;
 pub use ocr_ppocr::{
     PPOCR_ARABIC_REC_MODEL_FILE, PPOCR_DET_MODEL_FILE, PPOCR_MODELS_URL, PPOCR_ORI_MODEL_FILE,
-    PPOCR_PACK_SHA256, has_ppocr_arabic_pack, has_ppocr_orientation_pack, ppocr_supports_lang,
-    resolve_ppocr_models_dir,
+    PPOCR_PACK_SHA256, PPOCR_PACK_SIZES, PPOCR_PACK_TOTAL_BYTES, PpocrPackFileStatus,
+    PpocrPackStatus, has_ppocr_arabic_pack, has_ppocr_orientation_pack, ppocr_pack_status,
+    ppocr_supports_lang, ppocr_user_models_dir, resolve_ppocr_models_dir, sha256_file_hex,
+    verify_ppocr_file,
 };
 pub use organize::{
     PageTransform, insert_file_pages_after, merge_pdfs, parse_page_ranges, reorder_and_transform,

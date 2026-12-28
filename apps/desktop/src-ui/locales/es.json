@@ -934,5 +934,16 @@
   "studio.ocr.scope_current": "Página actual",
   "studio.ocr.scope_range": "Rango de páginas",
   "studio.ocr.title": "OCR sin conexión (PDF con texto buscable)",
-  "studio.tool_ocr": "Reconocer texto (OCR sin conexión)"
+  "studio.tool_ocr": "Reconocer texto (OCR sin conexión)",
+  "studio.ocr.engine_ppocr": "Integrado (PP-OCR, escritura árabe)",
+  "studio.ocr.pack_missing": "El OCR en árabe, persa, urdu y kurdo sorani usa un paquete de modelos descargable. Se guarda en este dispositivo y después funciona sin conexión.",
+  "studio.ocr.pack_download": "Descargar paquete de modelos (~{size})",
+  "studio.ocr.pack_downloading": "Descargando paquete de modelos: {file} ({pct}%)...",
+  "studio.ocr.pack_cancel": "Cancelar descarga",
+  "studio.ocr.pack_installed_verified": "El paquete de modelos de escritura árabe está instalado y verificado.",
+  "studio.ocr.pack_installed_unverified": "El paquete de modelos de escritura árabe está presente, pero incompleto o sin verificar. Descárgalo de nuevo para repararlo.",
+  "studio.ocr.pack_redownload": "Volver a descargar / actualizar paquete de modelos",
+  "studio.ocr.pack_error": "La descarga del paquete de modelos falló: {error}",
+  "studio.ocr.pack_cancelled": "Descarga del paquete de modelos cancelada.",
+  "studio.ocr.pack_dir": "Carpeta de modelos: {dir}"
 }

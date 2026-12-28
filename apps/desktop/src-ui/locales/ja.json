@@ -934,5 +934,16 @@
   "studio.ocr.scope_current": "現在のページ",
   "studio.ocr.scope_range": "ページ範囲",
   "studio.ocr.title": "オフライン OCR（検索可能な PDF）",
-  "studio.tool_ocr": "テキストを認識 (オフライン OCR)"
+  "studio.tool_ocr": "テキストを認識 (オフライン OCR)",
+  "studio.ocr.engine_ppocr": "内蔵 (PP-OCR、アラビア文字)",
+  "studio.ocr.pack_missing": "アラビア語、ペルシア語、ウルドゥー語、クルド語ソラニのOCRは、ダウンロード可能なモデルパックを使用します。このデバイスに保存され、その後はオフラインで動作します。",
+  "studio.ocr.pack_download": "モデルパックをダウンロード (~{size})",
+  "studio.ocr.pack_downloading": "モデルパックをダウンロード中: {file} ({pct}%)...",
+  "studio.ocr.pack_cancel": "ダウンロードをキャンセル",
+  "studio.ocr.pack_installed_verified": "アラビア文字モデルパックはインストールされ、検証済みです。",
+  "studio.ocr.pack_installed_unverified": "アラビア文字モデルパックは存在しますが、不完全か未検証です。修復するには再度ダウンロードしてください。",
+  "studio.ocr.pack_redownload": "モデルパックを再ダウンロード / 更新",
+  "studio.ocr.pack_error": "モデルパックのダウンロードに失敗しました: {error}",
+  "studio.ocr.pack_cancelled": "モデルパックのダウンロードがキャンセルされました。",
+  "studio.ocr.pack_dir": "モデルフォルダー: {dir}"
 }

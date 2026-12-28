@@ -934,5 +934,16 @@
   "studio.ocr.scope_current": "Aktuelle Seite",
   "studio.ocr.scope_range": "Seitenbereich",
   "studio.ocr.title": "Offline-OCR (durchsuchbares PDF)",
-  "studio.tool_ocr": "Text erkennen (Offline-OCR)"
+  "studio.tool_ocr": "Text erkennen (Offline-OCR)",
+  "studio.ocr.engine_ppocr": "Integriert (PP-OCR, arabische Schrift)",
+  "studio.ocr.pack_missing": "OCR für Arabisch, Persisch, Urdu und Kurdisch Sorani nutzt ein herunterladbares Modellpaket. Es wird auf diesem Gerät gespeichert und funktioniert danach offline.",
+  "studio.ocr.pack_download": "Modellpaket herunterladen (~{size})",
+  "studio.ocr.pack_downloading": "Modellpaket wird heruntergeladen: {file} ({pct}%)...",
+  "studio.ocr.pack_cancel": "Download abbrechen",
+  "studio.ocr.pack_installed_verified": "Das Modellpaket für arabische Schrift ist installiert und verifiziert.",
+  "studio.ocr.pack_installed_unverified": "Das Modellpaket für arabische Schrift ist vorhanden, aber unvollständig oder nicht verifiziert. Laden Sie es erneut herunter, um es zu reparieren.",
+  "studio.ocr.pack_redownload": "Modellpaket erneut herunterladen / aktualisieren",
+  "studio.ocr.pack_error": "Download des Modellpakets fehlgeschlagen: {error}",
+  "studio.ocr.pack_cancelled": "Download des Modellpakets abgebrochen.",
+  "studio.ocr.pack_dir": "Modellordner: {dir}"
 }

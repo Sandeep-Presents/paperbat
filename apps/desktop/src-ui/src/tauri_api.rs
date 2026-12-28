@@ -1363,6 +1363,39 @@ pub struct OcrEngineLanguages {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PpocrPackFileStatus {
+    pub name: String,
+    pub present: bool,
+    pub verified: bool,
+    /// Actual size on disk in bytes; `0` when absent.
+    pub size: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PpocrPackStatus {
+    pub installed: bool,
+    pub orientation_installed: bool,
+    pub verified: bool,
+    pub models_dir: Option<String>,
+    /// Expected size of the full pack in bytes.
+    pub total_bytes: u64,
+    pub files: Vec<PpocrPackFileStatus>,
+}
+
+impl Default for PpocrPackStatus {
+    fn default() -> Self {
+        Self {
+            installed: false,
+            orientation_installed: false,
+            verified: false,
+            models_dir: None,
+            total_bytes: 0,
+            files: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct OcrStatus {
     pub available: bool,
     pub engines: Vec<String>,
@@ -1371,6 +1404,9 @@ pub struct OcrStatus {
     /// Installed languages grouped by engine (absent in older backends).
     #[serde(default)]
     pub engine_languages: Vec<OcrEngineLanguages>,
+    /// PP-OCR Arabic-script model pack state (absent in older backends).
+    #[serde(default)]
+    pub ppocr_pack: PpocrPackStatus,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1392,6 +1428,39 @@ pub struct OcrResult {
 
 pub async fn ocr_status() -> Result<OcrStatus, String> {
     tauri_invoke("cmd_ocr_status", &serde_json::json!({})).await
+}
+
+/// Download (or repair) the PP-OCR Arabic-script model pack. Fails with the
+/// exact error string `"cancelled"` when cancelled via [`cancel_ppocr_download`].
+pub async fn download_ppocr_pack() -> Result<PpocrPackStatus, String> {
+    tauri_invoke("cmd_download_ppocr_pack", &serde_json::json!({})).await
+}
+
+pub async fn cancel_ppocr_download() -> Result<(), String> {
+    tauri_invoke_unit("cmd_cancel_ppocr_download", &serde_json::json!({})).await
+}
+
+/// Progress payload of the `ocr-models-progress` event; `downloaded` counts the
+/// whole pack against `total`, across all three files.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct OcrModelsProgress {
+    pub stage: String,
+    pub file: String,
+    pub downloaded: u64,
+    pub total: u64,
+}
+
+/// Subscribe to model-pack download progress, on the same pattern as the
+/// `ocr-progress` listener in the studio.
+pub fn listen_ocr_models_progress<F>(mut handler: F)
+where
+    F: FnMut(OcrModelsProgress) + 'static,
+{
+    listen_tauri_event("ocr-models-progress", move |payload| {
+        if let Ok(progress) = serde_json::from_value::<OcrModelsProgress>(payload) {
+            handler(progress);
+        }
+    });
 }
 
 #[allow(clippy::too_many_arguments)]

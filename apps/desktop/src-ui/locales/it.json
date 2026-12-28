@@ -934,5 +934,16 @@
   "studio.ocr.scope_current": "Pagina corrente",
   "studio.ocr.scope_range": "Intervallo di pagine",
   "studio.ocr.title": "OCR offline (PDF con testo ricercabile)",
-  "studio.tool_ocr": "Riconosci il testo (OCR offline)"
+  "studio.tool_ocr": "Riconosci il testo (OCR offline)",
+  "studio.ocr.engine_ppocr": "Integrato (PP-OCR, scrittura araba)",
+  "studio.ocr.pack_missing": "L'OCR arabo, persiano, urdu e curdo sorani usa un pacchetto di modelli scaricabile. Viene salvato su questo dispositivo e poi funziona offline.",
+  "studio.ocr.pack_download": "Scarica pacchetto modelli (~{size})",
+  "studio.ocr.pack_downloading": "Download del pacchetto modelli: {file} ({pct}%)...",
+  "studio.ocr.pack_cancel": "Annulla download",
+  "studio.ocr.pack_installed_verified": "Il pacchetto modelli per la scrittura araba è installato e verificato.",
+  "studio.ocr.pack_installed_unverified": "Il pacchetto modelli per la scrittura araba è presente ma incompleto o non verificato. Scaricalo di nuovo per ripararlo.",
+  "studio.ocr.pack_redownload": "Scarica di nuovo / aggiorna pacchetto modelli",
+  "studio.ocr.pack_error": "Download del pacchetto modelli non riuscito: {error}",
+  "studio.ocr.pack_cancelled": "Download del pacchetto modelli annullato.",
+  "studio.ocr.pack_dir": "Cartella modelli: {dir}"
 }

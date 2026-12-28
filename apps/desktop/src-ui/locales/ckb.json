@@ -934,5 +934,16 @@
   "studio.ocr.scope_current": "پەڕەی ئێستا",
   "studio.ocr.scope_range": "مەودای پەڕێکان",
   "studio.ocr.title": "OCRی ئۆفلاین (PDFی گەڕانکراو)",
-  "studio.tool_ocr": "ناسینەوەی دەق (OCRی ئۆفلاین)"
+  "studio.tool_ocr": "ناسینەوەی دەق (OCRی ئۆفلاین)",
+  "studio.ocr.engine_ppocr": "ناوەکی (PP-OCR، پیتە عەرەبییەکان)",
+  "studio.ocr.pack_missing": "OCRی عەرەبی، فارسی، ئوردوو و کوردیی سۆرانی پاکێجێکی مۆدێلی دابەزێنراو بەکاردەهێنێت. لەم ئامێرەدا هەڵدەگیرێت و دواتر بە ئۆفلاین کاردەکات.",
+  "studio.ocr.pack_download": "دابەزاندنی پاکێجی مۆدێل (~{size})",
+  "studio.ocr.pack_downloading": "دابەزاندنی پاکێجی مۆدێل: {file} ({pct}%)...",
+  "studio.ocr.pack_cancel": "هەڵوەشاندنەوەی دابەزاندن",
+  "studio.ocr.pack_installed_verified": "پاکێجی مۆدێلی پیتە عەرەبییەکان دامەزراوە و پشتڕاستکراوەتەوە.",
+  "studio.ocr.pack_installed_unverified": "پاکێجی مۆدێلی پیتە عەرەبییەکان هەیە بەڵام ناتەواوە یان پشتڕاستنەکراوەتەوە. بۆ چاککردنی دووبارە دایبەزێنە.",
+  "studio.ocr.pack_redownload": "دووبارە دابەزاندن / نوێکردنەوەی پاکێجی مۆدێل",
+  "studio.ocr.pack_error": "دابەزاندنی پاکێجی مۆدێل سەرکەوتوو نەبوو: {error}",
+  "studio.ocr.pack_cancelled": "دابەزاندنی پاکێجی مۆدێل هەڵوەشایەوە.",
+  "studio.ocr.pack_dir": "بوخچەی مۆدێلەکان: {dir}"
 }

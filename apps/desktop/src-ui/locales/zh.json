@@ -934,5 +934,16 @@
   "studio.ocr.scope_current": "当前页面",
   "studio.ocr.scope_range": "页面范围",
   "studio.ocr.title": "离线 OCR（可搜索 PDF）",
-  "studio.tool_ocr": "识别文本（离线 OCR）"
+  "studio.tool_ocr": "识别文本（离线 OCR）",
+  "studio.ocr.engine_ppocr": "内置 (PP-OCR，阿拉伯文字)",
+  "studio.ocr.pack_missing": "阿拉伯语、波斯语、乌尔都语和库尔德索拉尼语 OCR 使用可下载的模型包。它保存在此设备上，之后可离线工作。",
+  "studio.ocr.pack_download": "下载模型包 (~{size})",
+  "studio.ocr.pack_downloading": "正在下载模型包：{file} ({pct}%)...",
+  "studio.ocr.pack_cancel": "取消下载",
+  "studio.ocr.pack_installed_verified": "阿拉伯文字模型包已安装并验证。",
+  "studio.ocr.pack_installed_unverified": "阿拉伯文字模型包已存在，但不完整或未验证。请重新下载以修复。",
+  "studio.ocr.pack_redownload": "重新下载 / 更新模型包",
+  "studio.ocr.pack_error": "模型包下载失败：{error}",
+  "studio.ocr.pack_cancelled": "模型包下载已取消。",
+  "studio.ocr.pack_dir": "模型文件夹：{dir}"
 }

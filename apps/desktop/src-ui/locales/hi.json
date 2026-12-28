@@ -934,5 +934,16 @@
   "studio.ocr.scope_current": "वर्तमान पेज",
   "studio.ocr.scope_range": "पेज रेंज",
   "studio.ocr.title": "ऑफ़लाइन OCR (खोजने योग्य PDF)",
-  "studio.tool_ocr": "टेक्स्ट पहचानें (ऑफ़लाइन OCR)"
+  "studio.tool_ocr": "टेक्स्ट पहचानें (ऑफ़लाइन OCR)",
+  "studio.ocr.engine_ppocr": "अंतर्निहित (PP-OCR, अरबी लिपि)",
+  "studio.ocr.pack_missing": "अरबी, फ़ारसी, उर्दू और कुर्दिश सोरानी OCR डाउनलोड करने योग्य मॉडल पैक का उपयोग करता है। यह इस डिवाइस पर सहेजा जाता है और उसके बाद ऑफ़लाइन काम करता है।",
+  "studio.ocr.pack_download": "मॉडल पैक डाउनलोड करें (~{size})",
+  "studio.ocr.pack_downloading": "मॉडल पैक डाउनलोड हो रहा है: {file} ({pct}%)...",
+  "studio.ocr.pack_cancel": "डाउनलोड रद्द करें",
+  "studio.ocr.pack_installed_verified": "अरबी लिपि मॉडल पैक इंस्टॉल और सत्यापित है।",
+  "studio.ocr.pack_installed_unverified": "अरबी लिपि मॉडल पैक मौजूद है लेकिन अधूरा या असत्यापित है। ठीक करने के लिए इसे फिर से डाउनलोड करें।",
+  "studio.ocr.pack_redownload": "मॉडल पैक फिर से डाउनलोड / अपडेट करें",
+  "studio.ocr.pack_error": "मॉडल पैक डाउनलोड विफल: {error}",
+  "studio.ocr.pack_cancelled": "मॉडल पैक डाउनलोड रद्द किया गया।",
+  "studio.ocr.pack_dir": "मॉडल फ़ोल्डर: {dir}"
 }

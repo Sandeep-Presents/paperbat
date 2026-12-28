@@ -934,5 +934,16 @@
   "studio.ocr.scope_current": "Geçerli sayfa",
   "studio.ocr.scope_range": "Sayfa aralığı",
   "studio.ocr.title": "Çevrimdışı OCR (aranabilir PDF)",
-  "studio.tool_ocr": "Metni tanı (çevrimdışı OCR)"
+  "studio.tool_ocr": "Metni tanı (çevrimdışı OCR)",
+  "studio.ocr.engine_ppocr": "Yerleşik (PP-OCR, Arap yazısı)",
+  "studio.ocr.pack_missing": "Arapça, Farsça, Urduca ve Kürtçe Sorani OCR, indirilebilir bir model paketi kullanır. Bu cihazda saklanır ve sonrasında çevrimdışı çalışır.",
+  "studio.ocr.pack_download": "Model paketini indir (~{size})",
+  "studio.ocr.pack_downloading": "Model paketi indiriliyor: {file} ({pct}%)...",
+  "studio.ocr.pack_cancel": "İndirmeyi iptal et",
+  "studio.ocr.pack_installed_verified": "Arap yazısı model paketi kurulu ve doğrulandı.",
+  "studio.ocr.pack_installed_unverified": "Arap yazısı model paketi mevcut ancak eksik veya doğrulanmamış. Onarmak için yeniden indirin.",
+  "studio.ocr.pack_redownload": "Model paketini yeniden indir / güncelle",
+  "studio.ocr.pack_error": "Model paketi indirme başarısız: {error}",
+  "studio.ocr.pack_cancelled": "Model paketi indirme iptal edildi.",
+  "studio.ocr.pack_dir": "Model klasörü: {dir}"
 }
