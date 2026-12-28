@@ -236,6 +236,10 @@ When running `paperbat mcp`, you can sandbox agent access with these flags.
 | Sign and protect | Draw/Type Signature Studio (`/SMask`), Photo signature cutout, PKCS#12 `.p12`/`.pfx` certificate signing and verification, AcroForm filler, AES-256 protect, Unlock, true content-stream Redaction, Sanitize metadata |
 | Review and inspect | Visual Compare (pixel diff + text diff), Print Preflight (`0` to `100` score), Bookmarks viewer, Comments review panel, PDF Spaces cross-file search, Quick extractive summary |
 
+### PDF encryption permissions
+
+The `protect` command accepts `--no-print`, `--no-copy`, `--no-modify`, `--no-annotate`, `--no-fill-forms`, `--no-assemble`, and `--no-high-quality-print`. Omitting these flags keeps the permissive defaults. PDF permission flags are advisory and depend on viewer enforcement; they are not DRM and cannot guarantee that content will not be extracted.
+
 ### 23 MCP tools
 
 | Group | Tools |
@@ -253,6 +257,7 @@ paperbat inspect demo.pdf --json
 paperbat text demo.pdf --pages "1-3, 5"
 paperbat search demo.pdf "invoice"
 paperbat preflight demo.pdf --json
+paperbat protect input.pdf --password "secret" -o protected.pdf --no-print --no-copy
 paperbat summary demo.pdf --max-points 5
 paperbat ocr scan.pdf -o searchable.pdf --lang auto --dpi 300
 paperbat export-docx demo.pdf -o demo.docx
