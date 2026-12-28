@@ -102,14 +102,22 @@ pub fn SettingsModal(
                                             }
                                         />
                                         <div>
-                                            <strong>{move || i18n.t("settings.show_tray", "Show system tray icon")}</strong>
+                                            <strong>{move || if crate::i18n::is_mac() {
+                                                i18n.t("settings.show_menu_bar", "Show icon in the menu bar")
+                                            } else {
+                                                i18n.t("settings.show_tray", "Show system tray icon")
+                                            }}</strong>
                                             <span class="settings-hint">
-                                                {move || i18n.t("settings.show_tray_hint", "Keep quick actions in the notification area. Turning this off also disables close-to-tray.")}
+                                                {move || if crate::i18n::is_mac() {
+                                                    i18n.t("settings.show_menu_bar_hint", "Keep quick actions at the top of the screen.")
+                                                } else {
+                                                    i18n.t("settings.show_tray_hint", "Keep quick actions in the notification area. Turning this off also disables close-to-tray.")
+                                                }}
                                             </span>
                                         </div>
                                     </label>
 
-                                    <label class="settings-check-row">
+                                    <label class="settings-check-row settings-tray-only">
                                         <input
                                             type="checkbox"
                                             disabled=move || !desktop_settings.get().show_tray_icon
