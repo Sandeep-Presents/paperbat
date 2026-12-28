@@ -1008,5 +1008,9 @@
   "org.select_range_button": "Auswählen",
   "org.select_range_title": "Seiten per Nummer auswählen, z. B. 1, 5-9, 12",
   "org.select_range_error": "Seiten wie 1, 5-9, 12 eingeben, innerhalb von 1-{total}.",
+  "settings.word_external_engine": "Installiertes LibreOffice / Word für exaktes Word-zu-PDF-Layout verwenden",
+  "settings.word_external_engine_hint": "Standardmäßig aus. Wenn ein, nutzt das Word-zu-PDF-Werkzeug Ihr installiertes LibreOffice oder Microsoft Word und sagt, welche Engine lief. Sonst wird der eingebaute Konverter verwendet.",
+  "status.created_word_pdf_external": "{pages}-seitiges PDF aus Word-Dokument mit {engine} erstellt",
+  "status.word_engine_fallback": " (eingebaute Engine verwendet: {reason})",
   "status.current": "{name} ({pages} Seiten · {size})"
 }

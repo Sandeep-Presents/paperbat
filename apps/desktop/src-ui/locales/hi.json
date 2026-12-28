@@ -1008,5 +1008,9 @@
   "org.select_range_button": "चुनें",
   "org.select_range_title": "संख्या से पृष्ठ चुनें, जैसे 1, 5-9, 12",
   "org.select_range_error": "1-{total} के भीतर 1, 5-9, 12 जैसे पृष्ठ दर्ज करें।",
+  "settings.word_external_engine": "सटीक Word से PDF लेआउट के लिए स्थापित LibreOffice / Word का उपयोग करें",
+  "settings.word_external_engine_hint": "डिफ़ॉल्ट रूप से बंद। चालू होने पर Word से PDF उपकरण आपके स्थापित LibreOffice या Microsoft Word का उपयोग करता है और बताता है कि कौन सा इंजन चला। अन्यथा अंतर्निहित कनवर्टर उपयोग होता है।",
+  "status.created_word_pdf_external": "Word दस्तावेज़ से {engine} द्वारा {pages}-पृष्ठ PDF बनाया गया",
+  "status.word_engine_fallback": " (अंतर्निहित इंजन उपयोग हुआ: {reason})",
   "status.current": "{name} ({pages} पृष्ठ · {size})"
 }

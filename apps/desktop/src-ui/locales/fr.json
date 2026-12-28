@@ -1008,5 +1008,9 @@
   "org.select_range_button": "Sélectionner",
   "org.select_range_title": "Sélectionner des pages par numéro, ex. 1, 5-9, 12",
   "org.select_range_error": "Saisissez des pages comme 1, 5-9, 12, dans 1-{total}.",
+  "settings.word_external_engine": "Utiliser LibreOffice / Word installé pour une mise en page Word vers PDF exacte",
+  "settings.word_external_engine_hint": "Désactivé par défaut. Activé, l'outil Word vers PDF utilise votre LibreOffice ou Microsoft Word installé et indique quel moteur a fonctionné. Sinon, le convertisseur intégré est utilisé.",
+  "status.created_word_pdf_external": "PDF de {pages} pages créé depuis le document Word avec {engine}",
+  "status.word_engine_fallback": " (moteur intégré utilisé : {reason})",
   "status.current": "{name} ({pages} pages · {size})"
 }

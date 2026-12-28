@@ -10,6 +10,7 @@ mod ocr_models;
 mod printing;
 mod scanner;
 mod updater;
+mod word_engine;
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use pdf_core::{
@@ -67,6 +68,9 @@ pub struct DesktopSettings {
     pub close_to_tray: bool,
     #[serde(default = "default_show_tray_icon", alias = "show_tray_icon")]
     pub show_tray_icon: bool,
+    /// Opt-in: use installed LibreOffice/Word for Word to PDF (issue #84).
+    #[serde(default, alias = "word_external_engine")]
+    pub word_external_engine: bool,
 }
 
 fn default_close_to_tray() -> bool {
@@ -82,6 +86,7 @@ impl Default for DesktopSettings {
         Self {
             close_to_tray: default_close_to_tray(),
             show_tray_icon: default_show_tray_icon(),
+            word_external_engine: false,
         }
     }
 }
@@ -1726,13 +1731,29 @@ async fn cmd_delete_pdf_image(
 }
 
 #[tauri::command]
-async fn cmd_docx_to_pdf(input: String, output: String) -> Result<u32, String> {
+async fn cmd_docx_to_pdf(
+    input: String,
+    output: String,
+    prefer_external: bool,
+) -> Result<word_engine::WordConvertResult, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        docx_to_pdf(&PathBuf::from(input), &PathBuf::from(output))
+        let engines = if prefer_external {
+            word_engine::detect()
+        } else {
+            Vec::new()
+        };
+        word_engine::convert_with_fallback(
+            &PathBuf::from(&input),
+            &PathBuf::from(&output),
+            prefer_external,
+            &engines,
+            std::time::Duration::from_secs(180),
+            |i, o| docx_to_pdf(i, o).map_err(|e| e.to_string()),
+            |o| inspect_pdf(o).map(|m| m.page_count).unwrap_or(0),
+        )
     })
     .await
     .map_err(|e| e.to_string())?
-    .map_err(|e| e.to_string())
 }
 
 #[tauri::command]

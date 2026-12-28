@@ -1008,5 +1008,9 @@
   "org.select_range_button": "Selecionar",
   "org.select_range_title": "Selecionar páginas por número, ex. 1, 5-9, 12",
   "org.select_range_error": "Insira páginas como 1, 5-9, 12, dentro de 1-{total}.",
+  "settings.word_external_engine": "Usar LibreOffice / Word instalado para layout exato de Word para PDF",
+  "settings.word_external_engine_hint": "Desligado por padrão. Ligado, a ferramenta Word para PDF usa o seu LibreOffice ou Microsoft Word instalado e diz qual motor foi usado. Caso contrário, usa o conversor integrado.",
+  "status.created_word_pdf_external": "PDF de {pages} páginas criado do documento Word com {engine}",
+  "status.word_engine_fallback": " (motor integrado usado: {reason})",
   "status.current": "{name} ({pages} páginas · {size})"
 }

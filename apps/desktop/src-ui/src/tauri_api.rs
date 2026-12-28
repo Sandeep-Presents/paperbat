@@ -119,6 +119,8 @@ pub struct PrintJobOptions {
 pub struct DesktopSettings {
     pub close_to_tray: bool,
     pub show_tray_icon: bool,
+    #[serde(default)]
+    pub word_external_engine: bool,
 }
 
 impl Default for DesktopSettings {
@@ -126,6 +128,7 @@ impl Default for DesktopSettings {
         Self {
             close_to_tray: true,
             show_tray_icon: true,
+            word_external_engine: false,
         }
     }
 }
@@ -1065,13 +1068,23 @@ pub async fn export_images(
     .await
 }
 
-pub async fn docx_to_pdf(input: &str, output: &str) -> Result<u32, String> {
-    #[derive(Serialize)]
-    struct Args<'a> {
-        input: &'a str,
-        output: &'a str,
-    }
-    tauri_invoke("cmd_docx_to_pdf", &Args { input, output }).await
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct WordConvertResult {
+    pub pages: u32,
+    pub engine: String,
+    pub fallback_reason: Option<String>,
+}
+
+pub async fn docx_to_pdf(
+    input: &str,
+    output: &str,
+    prefer_external: bool,
+) -> Result<WordConvertResult, String> {
+    tauri_invoke(
+        "cmd_docx_to_pdf",
+        &serde_json::json!({ "input": input, "output": output, "preferExternal": prefer_external }),
+    )
+    .await
 }
 
 pub async fn create_sample_pdf() -> Result<String, String> {

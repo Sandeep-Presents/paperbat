@@ -1008,5 +1008,9 @@
   "org.select_range_button": "选择",
   "org.select_range_title": "按页码选择页面，例如 1, 5-9, 12",
   "org.select_range_error": "输入如 1, 5-9, 12 的页面，范围 1-{total}。",
+  "settings.word_external_engine": "使用已安装的 LibreOffice / Word 实现精确的 Word 转 PDF 版式",
+  "settings.word_external_engine_hint": "默认关闭。开启后，Word 转 PDF 工具会使用您已安装的 LibreOffice 或 Microsoft Word，并告知运行了哪个引擎。否则使用内置转换器。",
+  "status.created_word_pdf_external": "已使用 {engine} 从 Word 文档创建 {pages} 页 PDF",
+  "status.word_engine_fallback": "（使用了内置引擎：{reason}）",
   "status.current": "{name} ({pages} 页 · {size})"
 }

@@ -1008,5 +1008,9 @@
   "org.select_range_button": "Selecteren",
   "org.select_range_title": "Selecteer pagina's op nummer, bijv. 1, 5-9, 12",
   "org.select_range_error": "Voer pagina's in zoals 1, 5-9, 12, binnen 1-{total}.",
+  "settings.word_external_engine": "Gebruik geïnstalleerde LibreOffice / Word voor exacte Word-naar-PDF-opmaak",
+  "settings.word_external_engine_hint": "Standaard uit. Aan gebruikt het Word-naar-PDF-hulpmiddel uw geïnstalleerde LibreOffice of Microsoft Word en zegt welke engine draaide. Anders wordt de ingebouwde converter gebruikt.",
+  "status.created_word_pdf_external": "PDF van {pages} pagina's gemaakt uit Word-document met {engine}",
+  "status.word_engine_fallback": " (ingebouwde engine gebruikt: {reason})",
   "status.current": "{name} ({pages} pagina's · {size})"
 }

@@ -1008,5 +1008,9 @@
   "org.select_range_button": "انتخاب",
   "org.select_range_title": "انتخاب صفحه‌ها با شماره، مثلاً 1, 5-9, 12",
   "org.select_range_error": "صفحه‌هایی مانند 1, 5-9, 12 در بازهٔ 1-{total} وارد کنید.",
+  "settings.word_external_engine": "استفاده از LibreOffice / Word نصب‌شده برای چیدمان دقیق Word به PDF",
+  "settings.word_external_engine_hint": "به‌طور پیش‌فرض خاموش است. وقتی روشن باشد، ابزار Word به PDF از LibreOffice یا Microsoft Word نصب‌شده استفاده می‌کند و می‌گوید کدام موتور اجرا شد. در غیر این صورت مبدل داخلی به کار می‌رود.",
+  "status.created_word_pdf_external": "PDF ‏{pages} صفحه‌ای از سند Word با {engine} ساخته شد",
+  "status.word_engine_fallback": " (موتور داخلی استفاده شد: {reason})",
   "status.current": "{name} ({pages} صفحه · {size})"
 }

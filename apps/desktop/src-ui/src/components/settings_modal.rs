@@ -139,6 +139,24 @@ pub fn SettingsModal(
                                     <label class="settings-check-row">
                                         <input
                                             type="checkbox"
+                                            prop:checked=move || desktop_settings.get().word_external_engine
+                                            on:change=move |ev| {
+                                                let mut next = desktop_settings.get_untracked();
+                                                next.word_external_engine = event_target_checked(&ev);
+                                                on_save_desktop_settings.run(next);
+                                            }
+                                        />
+                                        <div>
+                                            <strong>{move || i18n.t("settings.word_external_engine", "Use installed LibreOffice / Word for exact Word to PDF layout")}</strong>
+                                            <span class="settings-hint">
+                                                {move || i18n.t("settings.word_external_engine_hint", "Off by default. When on, the Word to PDF tool uses your installed LibreOffice or Microsoft Word if found, and tells you which engine ran. Otherwise the built-in converter is used.")}
+                                            </span>
+                                        </div>
+                                    </label>
+
+                                    <label class="settings-check-row">
+                                        <input
+                                            type="checkbox"
                                             prop:checked=move || home_prefs.get().restore_session
                                             on:change=move |ev| {
                                                 let mut next = home_prefs.get_untracked();

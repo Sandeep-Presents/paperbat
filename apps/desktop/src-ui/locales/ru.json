@@ -1008,5 +1008,9 @@
   "org.select_range_button": "Выбрать",
   "org.select_range_title": "Выбрать страницы по номеру, напр. 1, 5-9, 12",
   "org.select_range_error": "Введите страницы как 1, 5-9, 12, в пределах 1-{total}.",
+  "settings.word_external_engine": "Использовать установленный LibreOffice / Word для точной вёрстки Word в PDF",
+  "settings.word_external_engine_hint": "По умолчанию выключено. Когда включено, инструмент Word в PDF использует установленный LibreOffice или Microsoft Word и сообщает, какой движок работал. Иначе используется встроенный конвертер.",
+  "status.created_word_pdf_external": "Создан PDF на {pages} стр. из документа Word с помощью {engine}",
+  "status.word_engine_fallback": " (использован встроенный движок: {reason})",
   "status.current": "{name} ({pages} стр. · {size})"
 }

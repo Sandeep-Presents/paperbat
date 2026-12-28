@@ -1008,5 +1008,9 @@
   "org.select_range_button": "選択",
   "org.select_range_title": "番号でページを選択（例: 1, 5-9, 12）",
   "org.select_range_error": "1-{total} の範囲で 1, 5-9, 12 のように入力してください。",
+  "settings.word_external_engine": "正確な Word から PDF レイアウトにインストール済み LibreOffice / Word を使用",
+  "settings.word_external_engine_hint": "既定ではオフです。オンにすると Word から PDF ツールがインストール済みの LibreOffice または Microsoft Word を使い、どのエンジンが動いたか知らせます。それ以外は内蔵コンバーターを使います。",
+  "status.created_word_pdf_external": "{engine} を使って Word 文書から {pages} ページの PDF を作成しました",
+  "status.word_engine_fallback": "（内蔵エンジンを使用: {reason}）",
   "status.current": "{name} ({pages}ページ · {size})"
 }

@@ -1008,5 +1008,9 @@
   "org.select_range_button": "Hilbijêre",
   "org.select_range_title": "Rûpelan bi hejmarê hilbijêre, mînak 1, 5-9, 12",
   "org.select_range_error": "Rûpelên wek 1, 5-9, 12 di nav 1-{total} de binivîse.",
+  "settings.word_external_engine": "Ji bo sêwirana tam a Word bo PDF LibreOffice / Word a sazkirî bi kar bîne",
+  "settings.word_external_engine_hint": "Bi xwerû girtî ye. Dema vekirî be, amûra Word bo PDF LibreOffice an Microsoft Word a sazkirî bi kar tîne û dibêje kîjan motor xebitî. Wekî din veguherînerê hundirîn tê bikaranîn.",
+  "status.created_word_pdf_external": "PDF ya {pages} rûpelî ji belgeya Word bi {engine} hate çêkirin",
+  "status.word_engine_fallback": " (motora hundirîn hate bikaranîn: {reason})",
   "status.current": "{name} ({pages} rûpel · {size})"
 }

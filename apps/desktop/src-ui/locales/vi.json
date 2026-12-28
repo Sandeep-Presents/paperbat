@@ -1008,5 +1008,9 @@
   "org.select_range_button": "Chọn",
   "org.select_range_title": "Chọn trang theo số, ví dụ 1, 5-9, 12",
   "org.select_range_error": "Nhập các trang như 1, 5-9, 12, trong khoảng 1-{total}.",
+  "settings.word_external_engine": "Dùng LibreOffice / Word đã cài cho bố cục Word sang PDF chính xác",
+  "settings.word_external_engine_hint": "Tắt theo mặc định. Khi bật, công cụ Word sang PDF dùng LibreOffice hoặc Microsoft Word đã cài và cho biết động cơ nào đã chạy. Nếu không, bộ chuyển đổi tích hợp được dùng.",
+  "status.created_word_pdf_external": "Đã tạo PDF {pages} trang từ tài liệu Word bằng {engine}",
+  "status.word_engine_fallback": " (đã dùng động cơ tích hợp: {reason})",
   "status.current": "{name} ({pages} trang · {size})"
 }

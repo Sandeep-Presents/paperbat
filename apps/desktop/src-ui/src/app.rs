@@ -582,7 +582,7 @@ pub fn App() -> impl IntoView {
         wasm_bindgen_futures::spawn_local(async move {
             let effective_path = if is_docx {
                 match tauri_api::create_temp_output("word_doc").await {
-                    Ok(tmp_pdf) => match tauri_api::docx_to_pdf(&path, &tmp_pdf).await {
+                    Ok(tmp_pdf) => match tauri_api::docx_to_pdf(&path, &tmp_pdf, false).await {
                         Ok(_) => tmp_pdf,
                         Err(err) => {
                             set_status.set(StatusMsg {
@@ -800,15 +800,36 @@ pub fn App() -> impl IntoView {
                     kind: StatusKind::Idle,
                     text: i18n.t("status.converting_docx", "Converting Word document…"),
                 });
-                match tauri_api::docx_to_pdf(&input, &out).await {
-                    Ok(pages) => {
-                        set_status.set(StatusMsg {
-                            kind: StatusKind::Ok,
-                            text: i18n.tf(
+                let prefer_external = desktop_settings.get_untracked().word_external_engine;
+                match tauri_api::docx_to_pdf(&input, &out, prefer_external).await {
+                    Ok(result) => {
+                        let text = if result.engine == "builtin" {
+                            let mut t = i18n.tf(
                                 "status.created_word_pdf",
                                 "Created {pages}-page PDF from Word document",
-                                &[("pages", &pages.to_string())],
-                            ),
+                                &[("pages", &result.pages.to_string())],
+                            );
+                            if let Some(reason) = &result.fallback_reason {
+                                t.push_str(&i18n.tf(
+                                    "status.word_engine_fallback",
+                                    " (built-in engine used: {reason})",
+                                    &[("reason", reason)],
+                                ));
+                            }
+                            t
+                        } else {
+                            i18n.tf(
+                                "status.created_word_pdf_external",
+                                "Created {pages}-page PDF from Word document using {engine}",
+                                &[
+                                    ("pages", &result.pages.to_string()),
+                                    ("engine", &result.engine),
+                                ],
+                            )
+                        };
+                        set_status.set(StatusMsg {
+                            kind: StatusKind::Ok,
+                            text,
                         });
                         open_path_with_tool(out, None);
                     }

@@ -1008,5 +1008,9 @@
   "org.select_range_button": "Pilih",
   "org.select_range_title": "Pilih halaman berdasarkan nomor, mis. 1, 5-9, 12",
   "org.select_range_error": "Masukkan halaman seperti 1, 5-9, 12, dalam 1-{total}.",
+  "settings.word_external_engine": "Gunakan LibreOffice / Word terpasang untuk tata letak Word ke PDF yang tepat",
+  "settings.word_external_engine_hint": "Mati secara default. Saat aktif, alat Word ke PDF memakai LibreOffice atau Microsoft Word terpasang dan memberi tahu mesin mana yang berjalan. Jika tidak, konverter bawaan digunakan.",
+  "status.created_word_pdf_external": "PDF {pages} halaman dibuat dari dokumen Word dengan {engine}",
+  "status.word_engine_fallback": " (mesin bawaan digunakan: {reason})",
   "status.current": "{name} ({pages} halaman · {size})"
 }
