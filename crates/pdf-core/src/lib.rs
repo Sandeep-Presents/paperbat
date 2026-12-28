@@ -148,7 +148,7 @@ pub use pro_tools::{
     create_template_pdf, crop_page_to_rect, crop_pages, delete_annotation, list_annotations,
     sanitize_metadata, summarize_pdf, update_annotation, update_metadata,
 };
-pub use protect::{ProtectPermissions, protect_pdf, protect_pdf_with_permissions};
+pub use protect::protect_pdf;
 pub use redact::add_redact_rect;
 pub use render::{
     ImageExportFormat, PdfRenderCache, RenderCacheStats, RenderedPage, export_pages_to_images,

@@ -12,7 +12,7 @@ use pdf_core::{
     fill_form_fields, images_to_pdf, insert_blank_page, insert_file_pages_after,
     insert_image_on_page, inspect_pdf, inspect_signatures, list_bookmarks, list_form_fields,
     merge_pdfs, ocr_pdf_with_options, ocr_status_with_models_dir, parse_page_ranges,
-    preflight_audit, ProtectPermissions, protect_pdf, protect_pdf_with_permissions,
+    preflight_audit, ProtectPermissions, protect_pdf_with_permissions,
     rotate_pages, sanitize_metadata, search_text, sign_pdf_with_certificate, split_pdf,
     split_pdf_by_bookmarks, stamp_signature_png_pages, summarize_pdf, unlock_pdf,
     write_identity_file,
