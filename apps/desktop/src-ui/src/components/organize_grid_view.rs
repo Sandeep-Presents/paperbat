@@ -1,3 +1,4 @@
+use crate::components::page_drag::{DragAxis, PageDrag, apply_slot_move};
 use crate::i18n::use_i18n;
 use crate::icons::*;
 use crate::types::OrganizeGridItem;
@@ -20,12 +21,18 @@ pub fn OrganizeGridView(
     on_extract_selected: Callback<Vec<u32>>,
     on_save: Callback<()>,
     on_close: Callback<()>,
+    /// Mirrors whether a card drag is moving, so the parent can give
+    /// Escape to the drag instead of closing the grid.
+    drag_active: RwSignal<bool>,
+    /// Bumped by the parent to cancel the current drag.
+    drag_cancel: RwSignal<u32>,
 ) -> impl IntoView {
     let i18n = use_i18n();
     let (selected_ids, set_selected_ids) = signal::<HashSet<String>>(HashSet::new());
     let (last_clicked_index, set_last_clicked_index) = signal::<Option<usize>>(None);
-    let (drag_index, set_drag_index) = signal::<Option<usize>>(None);
-    let (drag_over_index, set_drag_over_index) = signal::<Option<usize>>(None);
+    // Pointer-based card dragging; HTML5 drag never reaches the page on
+    // Windows while native file dropping is enabled (see page_drag).
+    let drag = PageDrag::new("organize", DragAxis::Grid, ".organize-scroll");
     let (card_size, set_card_size) = signal::<i32>(195);
 
     // Prune selection if pages change externally
@@ -36,9 +43,21 @@ pub fn OrganizeGridView(
         });
     });
 
-    // Escape closes overlay
+    // Escape cancels a moving drag first; the parent owns that decision
+    // (it also closes the grid), so here Escape only closes when idle.
+    Effect::new(move |_| {
+        drag_active.set(drag.is_active());
+    });
+    let mut last_cancel = drag_cancel.get_untracked();
+    Effect::new(move |_| {
+        let current = drag_cancel.get();
+        if current != last_cancel {
+            last_cancel = current;
+            drag.cancel();
+        }
+    });
     let key_handle = window_event_listener(leptos::ev::keydown, move |ev| {
-        if ev.key() == "Escape" {
+        if ev.key() == "Escape" && !drag.is_active() {
             ev.prevent_default();
             on_close.run(());
         }
@@ -108,6 +127,14 @@ pub fn OrganizeGridView(
         let moved = next.remove(from_index);
         next.insert(to_index, moved);
         on_change_pages.run(next);
+    };
+
+    let drop_card = move |source: usize, slot: usize| {
+        let mut next = pages.get_untracked();
+        if let Some(target) = apply_slot_move(&mut next, source, slot) {
+            set_last_clicked_index.set(Some(target));
+            on_change_pages.run(next);
+        }
     };
 
     let rotate_at = move |index: usize, delta: i32| {
@@ -470,15 +497,16 @@ pub fn OrganizeGridView(
                         let total_len = list.len();
                         let sel_set = selected_ids.get();
                         let thumbs = thumbnails.get();
-                        let cur_drag = drag_index.get();
-                        let cur_drag_over = drag_over_index.get();
+                        let cur_drag_source = drag.source();
+                        let (drag_dx, drag_dy) = drag.offset();
 
                         list.into_iter()
                             .enumerate()
                             .map(|(index, item)| {
                                 let is_selected = sel_set.contains(&item.id);
-                                let is_dragging = cur_drag == Some(index);
-                                let is_drag_over = cur_drag_over == Some(index) && cur_drag != Some(index);
+                                let is_dragging = cur_drag_source == Some(index);
+                                let drop_before = drag.drop_before(index);
+                                let drop_after = drag.drop_after_last(index, total_len);
                                 let thumb = thumbs.get(&item.source_page).cloned();
                                 let rot = normalize_rotation(item.rotate_delta);
                                 let item_id_click = item.id.clone();
@@ -490,9 +518,19 @@ pub fn OrganizeGridView(
                                 if is_dragging {
                                     card_class.push_str(" dragging");
                                 }
-                                if is_drag_over {
-                                    card_class.push_str(" drag-over");
+                                if drop_before {
+                                    card_class.push_str(" drop-before");
                                 }
+                                if drop_after {
+                                    card_class.push_str(" drop-after");
+                                }
+                                let card_style = if is_dragging {
+                                    format!(
+                                        "transform:translate({drag_dx}px,{drag_dy}px) scale(0.98)"
+                                    )
+                                } else {
+                                    String::new()
+                                };
 
                                 let page_num = index + 1;
                                 let source_page = item.source_page;
@@ -500,33 +538,27 @@ pub fn OrganizeGridView(
                                 view! {
                                     <div class="organize-slot">
                                         <div
-                                            draggable="true"
                                             class=card_class
-                                            on:dragstart=move |_| {
-                                                set_drag_index.set(Some(index));
+                                            style=card_style
+                                            data-page-drag=format!("organize:{index}")
+                                            on:pointerdown=move |ev: leptos::ev::PointerEvent| {
+                                                drag.pointer_down(&ev, index, !busy.get_untracked());
                                             }
-                                            on:dragover=move |ev| {
-                                                ev.prevent_default();
-                                                if drag_over_index.get_untracked() != Some(index) {
-                                                    set_drag_over_index.set(Some(index));
+                                            on:pointermove=move |ev: leptos::ev::PointerEvent| {
+                                                drag.pointer_move(&ev);
+                                            }
+                                            on:pointerup=move |ev: leptos::ev::PointerEvent| {
+                                                if let Some((source, slot)) = drag.pointer_up(&ev) {
+                                                    drop_card(source, slot);
                                                 }
                                             }
-                                            on:drop=move |ev| {
-                                                ev.prevent_default();
-                                                let src = drag_index.get_untracked();
-                                                set_drag_index.set(None);
-                                                set_drag_over_index.set(None);
-                                                if let Some(source_idx) = src
-                                                    && source_idx != index
-                                                {
-                                                    move_page(source_idx, index);
-                                                }
-                                            }
-                                            on:dragend=move |_| {
-                                                set_drag_index.set(None);
-                                                set_drag_over_index.set(None);
+                                            on:pointercancel=move |ev: leptos::ev::PointerEvent| {
+                                                drag.pointer_cancel(&ev);
                                             }
                                             on:click=move |ev| {
+                                                if drag.take_suppress_click() {
+                                                    return;
+                                                }
                                                 handle_card_click(index, item_id_click.clone(), ev.shift_key());
                                             }
                                         >
@@ -548,6 +580,7 @@ pub fn OrganizeGridView(
                                                         };
                                                         view! {
                                                             <img
+                                                                draggable="false"
                                                                 src=src
                                                                 alt=i18n.tf("common.page_n_label", "Page {page}", &[("page", &page_num.to_string())])
                                                                 style=img_style

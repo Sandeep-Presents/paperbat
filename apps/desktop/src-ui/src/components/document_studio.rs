@@ -1,5 +1,7 @@
 use crate::components::cert_sign_modal::{Appearance, CertSignChoice, CertSignModal};
+use crate::components::insert_pages_dialog::InsertPagesDialog;
 use crate::components::organize_grid_view::OrganizeGridView;
+use crate::components::page_drag::{DragAxis, PageDrag, apply_slot_move};
 use crate::components::signature_modal::SignatureModal;
 use crate::i18n::use_i18n;
 use crate::icons::*;
@@ -770,6 +772,17 @@ pub fn DocumentStudio(
     let (right_tab, set_right_tab) = signal::<Option<RightDrawerTab>>(None);
     let (invert_page_dark, set_invert_page_dark) = signal(false);
     let (organize_grid_open, set_organize_grid_open) = signal(false);
+    // Insert-pages dialog: opened from the toolbar tool and the organize
+    // grid, remembering the page it was opened from as the default
+    // destination.
+    let (insert_dialog_open, set_insert_dialog_open) = signal(false);
+    let (insert_initial_after, set_insert_initial_after) = signal::<u32>(1);
+    let insert_dialog_busy = RwSignal::new(false);
+    // Pointer drag state for the thumbnail drawer, plus the organize
+    // grid's drag mirror so Escape can cancel a drag before closing.
+    let thumb_drag = PageDrag::new("thumb", DragAxis::Vertical, ".thumb-list");
+    let grid_drag_active = RwSignal::new(false);
+    let grid_drag_cancel = RwSignal::new(0u32);
     let (presentation_mode, set_presentation_mode) = signal(false);
 
     // Resizable left & right drawer widths (persisted in localStorage, double-click handle to reset)
@@ -1593,6 +1606,18 @@ pub fn DocumentStudio(
         set_dirty_order.set(true);
     };
 
+    // Drop a thumbnail card into a slot between pages (drag reorder).
+    let drop_thumb_card = move |source: usize, slot: usize| {
+        let mut moved_to = None;
+        set_pages.update(|list| {
+            moved_to = apply_slot_move(list, source, slot);
+        });
+        if let Some(target) = moved_to {
+            set_active_index.set(target);
+            set_dirty_order.set(true);
+        }
+    };
+
     let delete_page = move |idx: usize| {
         let len = pages.with_untracked(Vec::len);
         if len <= 1 {
@@ -1748,38 +1773,8 @@ pub fn DocumentStudio(
                         });
                     }
                     StudioToolId::InsertFromFile => {
-                        let path = current.meta.file_path.clone();
-                        let after = current_source_page.get_untracked();
-                        wasm_bindgen_futures::spawn_local(async move {
-                            let Some(src_file) = tauri_api::pick_insertable_file().await else {
-                                return;
-                            };
-                            set_busy.try_set(true);
-                            match tauri_api::create_temp_output("insert_file").await {
-                                Ok(out) => {
-                                    match tauri_api::insert_file_pages(
-                                        &path, &src_file, after, &out,
-                                    )
-                                    .await
-                                    {
-                                        Ok(count) => on_apply_edit.run((
-                                            out,
-                                            i18n.tf(
-                                                "studio.status.file_inserted",
-                                                "Inserted {count} page(s) after page {page}",
-                                                &[
-                                                    ("count", &count.to_string()),
-                                                    ("page", &after.to_string()),
-                                                ],
-                                            ),
-                                        )),
-                                        Err(err) => on_status.run((StatusKind::Err, err)),
-                                    }
-                                }
-                                Err(err) => on_status.run((StatusKind::Err, err)),
-                            }
-                            set_busy.try_set(false);
-                        });
+                        set_insert_initial_after.set(current_source_page.get_untracked());
+                        set_insert_dialog_open.set(true);
                     }
                     StudioToolId::ScanPage => {
                         let path = current.meta.file_path.clone();
@@ -2394,6 +2389,21 @@ pub fn DocumentStudio(
                 return;
             }
             if key == "Escape" {
+                // A moving page drag is cancelled before anything closes.
+                if thumb_drag.is_active() {
+                    thumb_drag.cancel();
+                    return;
+                }
+                if grid_drag_active.get_untracked() {
+                    grid_drag_cancel.update(|n| *n = n.wrapping_add(1));
+                    return;
+                }
+                if insert_dialog_open.get_untracked() {
+                    if !insert_dialog_busy.get_untracked() {
+                        set_insert_dialog_open.set(false);
+                    }
+                    return;
+                }
                 // The certificate dialog closes itself and keeps the placed box.
                 if cert_modal_open.get_untracked() {
                     return;
@@ -3168,35 +3178,8 @@ pub fn DocumentStudio(
     };
 
     let handle_insert_from_file = move |after_page_1_based: u32| {
-        let path = tab.with_untracked(|t| t.meta.file_path.clone());
-        wasm_bindgen_futures::spawn_local(async move {
-            let Some(src_file) = tauri_api::pick_insertable_file().await else {
-                return;
-            };
-            set_busy.try_set(true);
-            match tauri_api::create_temp_output("insert_file").await {
-                Ok(out) => {
-                    match tauri_api::insert_file_pages(&path, &src_file, after_page_1_based, &out)
-                        .await
-                    {
-                        Ok(count) => on_apply_edit.run((
-                            out,
-                            i18n.tf(
-                                "studio.status.file_inserted",
-                                "Inserted {count} page(s) after page {page}",
-                                &[
-                                    ("count", &count.to_string()),
-                                    ("page", &after_page_1_based.to_string()),
-                                ],
-                            ),
-                        )),
-                        Err(err) => on_status.run((StatusKind::Err, err)),
-                    }
-                }
-                Err(err) => on_status.run((StatusKind::Err, err)),
-            }
-            set_busy.try_set(false);
-        });
+        set_insert_initial_after.set(after_page_1_based);
+        set_insert_dialog_open.set(true);
     };
 
     let handle_scan_insert_page = move |after_page_1_based: u32| {
@@ -7110,14 +7093,58 @@ pub fn DocumentStudio(
                                             let rot = p.rotate_delta;
                                             view! {
                                                 <div
-                                                    class=move || if active_index.get() == idx { "thumb-card active" } else { "thumb-card" }
-                                                    on:click=move |_| scroll_to_page(idx)
+                                                    class=move || {
+                                                        let mut cls = String::from("thumb-card");
+                                                        if active_index.get() == idx {
+                                                            cls.push_str(" active");
+                                                        }
+                                                        if thumb_drag.source() == Some(idx) {
+                                                            cls.push_str(" dragging");
+                                                        }
+                                                        if thumb_drag.drop_before(idx) {
+                                                            cls.push_str(" drop-before");
+                                                        }
+                                                        if thumb_drag.drop_after_last(idx, total) {
+                                                            cls.push_str(" drop-after");
+                                                        }
+                                                        cls
+                                                    }
+                                                    style=move || {
+                                                        if thumb_drag.source() == Some(idx) {
+                                                            let (dx, dy) = thumb_drag.offset();
+                                                            format!("transform:translate({dx}px,{dy}px)")
+                                                        } else {
+                                                            String::new()
+                                                        }
+                                                    }
+                                                    data-page-drag=format!("thumb:{idx}")
+                                                    on:pointerdown=move |ev: leptos::ev::PointerEvent| {
+                                                        thumb_drag.pointer_down(&ev, idx, !busy.get_untracked());
+                                                    }
+                                                    on:pointermove=move |ev: leptos::ev::PointerEvent| {
+                                                        thumb_drag.pointer_move(&ev);
+                                                    }
+                                                    on:pointerup=move |ev: leptos::ev::PointerEvent| {
+                                                        if let Some((source, slot)) = thumb_drag.pointer_up(&ev) {
+                                                            drop_thumb_card(source, slot);
+                                                        }
+                                                    }
+                                                    on:pointercancel=move |ev: leptos::ev::PointerEvent| {
+                                                        thumb_drag.pointer_cancel(&ev);
+                                                    }
+                                                    on:click=move |_| {
+                                                        if thumb_drag.take_suppress_click() {
+                                                            return;
+                                                        }
+                                                        scroll_to_page(idx);
+                                                    }
                                                 >
                                                     <div class="thumb-preview">
                                                         {move || {
                                                             if let Some(url) = thumbnails.with(|m| m.get(&src_page).cloned()) {
                                                                 view! {
                                                                     <img
+                                                                        draggable="false"
                                                                         src=url
                                                                         alt=format!("Page {src_page}")
                                                                         style=format!("transform:rotate({rot}deg)")
@@ -7796,6 +7823,30 @@ pub fn DocumentStudio(
                     })
                     on_save=Callback::new(move |_| handle_save_organized_live())
                     on_close=Callback::new(move |_| set_organize_grid_open.set(false))
+                    drag_active=grid_drag_active
+                    drag_cancel=grid_drag_cancel
+                />
+            </Show>
+
+            // Insert Pages from Files dialog (above the organize grid)
+            <Show when=move || insert_dialog_open.get()>
+                <InsertPagesDialog
+                    base_path=Signal::derive(move || tab.with(|t| t.meta.file_path.clone()))
+                    total_pages=Signal::derive(move || tab.with(|t| t.meta.page_count))
+                    initial_after_page=insert_initial_after.get_untracked()
+                    busy_mirror=insert_dialog_busy
+                    on_done=Callback::new(move |(out, count): (String, u32)| {
+                        set_insert_dialog_open.set(false);
+                        on_apply_edit.run((
+                            out,
+                            i18n.tf(
+                                "org.insert_status_done",
+                                "Inserted {count} page(s)",
+                                &[("count", &count.to_string())],
+                            ),
+                        ));
+                    })
+                    on_close=Callback::new(move |_| set_insert_dialog_open.set(false))
                 />
             </Show>
 
