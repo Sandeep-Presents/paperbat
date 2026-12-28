@@ -217,8 +217,9 @@ When running `paperbat mcp`, you can sandbox agent access with these flags.
 
 | Flag | Default | What it does |
 | :--- | :---: | :--- |
-| `--read-root <DIR>` | optional, repeatable | Locks every input read inside allowed folders (blocks `..` and symlink escapes) |
-| `--write-root <DIR>` | optional, repeatable | Locks every output write inside allowed folders |
+| `--read-root <DIR>` | current directory, repeatable | Locks every input read inside allowed folders (blocks `..` and symlink escapes) |
+| `--write-root <DIR>` | current directory, repeatable | Locks every output write inside allowed folders |
+| `--allow-unrestricted` | `false` | Restores unrestricted filesystem access when no roots are supplied |
 | `--read-only` | `false` | Hides and blocks mutating tools (allows inspection and text-only OCR) |
 | `--max-file-mb <N>` | `100` | Rejects oversized input files before loading them into memory |
 

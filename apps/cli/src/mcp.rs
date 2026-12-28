@@ -42,7 +42,24 @@ impl McpSecurityPolicy {
         write_roots: Vec<PathBuf>,
         read_only: bool,
         max_file_mb: u64,
+        allow_unrestricted: bool,
     ) -> Result<Self, String> {
+        // Restrict both sides to the current working directory unless the caller
+        // explicitly opts into the legacy unrestricted behavior.
+        let default_root = || {
+            std::env::current_dir()
+                .map_err(|e| format!("Cannot determine default MCP root: {e}"))
+        };
+        let read_roots = if read_roots.is_empty() && !allow_unrestricted {
+            vec![default_root()?]
+        } else {
+            read_roots
+        };
+        let write_roots = if write_roots.is_empty() && !allow_unrestricted {
+            vec![default_root()?]
+        } else {
+            write_roots
+        };
         let canon_read = canonicalize_roots(read_roots, "--read-root")?;
         let canon_write = canonicalize_roots(write_roots, "--write-root")?;
         let max_file_bytes = max_file_mb.max(1).saturating_mul(1024 * 1024);
@@ -1017,7 +1034,7 @@ mod tests {
         create_sample_pdf(&outside_pdf, 1).unwrap();
 
         let policy =
-            McpSecurityPolicy::new(vec![allowed.clone()], vec![allowed.clone()], false, 10)
+            McpSecurityPolicy::new(vec![allowed.clone()], vec![allowed.clone()], false, 10, false)
                 .unwrap();
 
         // Inside root succeeds
@@ -1050,7 +1067,7 @@ mod tests {
         );
 
         // Read-only mode hides and blocks mutating tools
-        let ro = McpSecurityPolicy::new(vec![allowed.clone()], vec![], true, 10).unwrap();
+        let ro = McpSecurityPolicy::new(vec![allowed.clone()], vec![], true, 10, false).unwrap();
         let ro_tools = filtered_tool_definitions(&ro);
         assert_eq!(ro_tools.as_array().unwrap().len(), READ_ONLY_TOOLS.len());
         let ro_err = dispatch_tool(
@@ -1062,6 +1079,18 @@ mod tests {
         assert!(ro_err.contains("--read-only"));
 
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn empty_mcp_roots_default_to_current_directory() {
+        let cwd = std::fs::canonicalize(std::env::current_dir().unwrap()).unwrap();
+        let restricted = McpSecurityPolicy::new(vec![], vec![], false, 10, false).unwrap();
+        assert_eq!(restricted.read_roots, vec![cwd.clone()]);
+        assert_eq!(restricted.write_roots, vec![cwd]);
+
+        let unrestricted = McpSecurityPolicy::new(vec![], vec![], false, 10, true).unwrap();
+        assert!(unrestricted.read_roots.is_empty());
+        assert!(unrestricted.write_roots.is_empty());
     }
 
     #[test]
