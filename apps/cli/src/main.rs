@@ -5,14 +5,16 @@ mod mcp;
 use clap::{Parser, Subcommand, ValueEnum};
 use pdf_core::{
     CertSignOptions, CompressOptions, CompressPreset, CropMargins, HeaderFooterConfig,
-    ImageExportFormat, NewIdentity, NormalizedRect, RgbColor, SignatureExtractOptions,
-    SigningIdentity, SigningTime, add_header_footer_bates, add_watermark, burst_pdf, compare_pdfs,
-    compress_pdf, create_identity_pkcs12, create_sample_pdf, crop_pages, export_pages_to_images,
-    export_to_docx, export_to_html, export_to_markdown, extract_signature_image, extract_text,
-    fill_form_fields, images_to_pdf, insert_blank_page, insert_file_pages_after,
-    insert_image_on_page, inspect_pdf, inspect_signatures, list_bookmarks, list_form_fields,
-    merge_pdfs, ocr_pdf_with_options, ocr_status_with_models_dir, parse_page_ranges,
-    preflight_audit, protect_pdf_with_permissions, ProtectPermissions,
+    ImageExportFormat, NewIdentity, NormalizedRect, PageTransform, ProtectPermissions, RgbColor,
+    SignatureExtractOptions, SigningIdentity, SigningTime, TemplateKind, add_header_footer_bates,
+    add_highlight_rect, add_redact_rect, add_stamp, add_sticky_note, add_text_annotation,
+    add_watermark, burst_pdf, compare_pdfs, compress_pdf, create_identity_pkcs12,
+    create_sample_pdf, create_template_pdf_localized, crop_pages, docx_to_pdf,
+    export_pages_to_images, export_to_docx, export_to_html, export_to_markdown,
+    extract_signature_image, extract_text, fill_form_fields, images_to_pdf, insert_blank_page,
+    insert_file_pages_after, insert_image_on_page, inspect_pdf, inspect_signatures, list_bookmarks,
+    list_form_fields, merge_pdfs, ocr_pdf_with_options, ocr_status_with_models_dir,
+    parse_page_ranges, preflight_audit, protect_pdf_with_permissions, reorder_and_transform,
     rotate_pages, sanitize_metadata, search_text, sign_pdf_with_certificate, split_pdf,
     split_pdf_by_bookmarks, stamp_signature_png_pages, summarize_pdf, unlock_pdf,
     write_identity_file,
@@ -463,6 +465,119 @@ enum Commands {
     },
     /// Search for text across all pages of a PDF
     Search { input: PathBuf, query: String },
+
+    /// Convert a Word (.docx) document to PDF with the built-in converter
+    WordToPdf {
+        input: PathBuf,
+        #[arg(short, long)]
+        output: PathBuf,
+    },
+    /// Create a PDF from a built-in template (invoice, resume, meeting-notes, flyer,
+    /// cover-letter, proposal, contract, certificate); ar/fa/ckb/kmr are fully localized
+    Template {
+        #[arg(long)]
+        kind: String,
+        /// Template language: en, ar, fa, ckb, or kmr (others fall back to English)
+        #[arg(long, default_value = "en")]
+        lang: String,
+        #[arg(short, long)]
+        output: PathBuf,
+    },
+    /// Permanently redact a page region given as "x,y,width,height" page fractions
+    Redact {
+        input: PathBuf,
+        #[arg(long, default_value_t = 1)]
+        page: u32,
+        #[arg(long)]
+        rect: String,
+        #[arg(short, long)]
+        output: PathBuf,
+    },
+    /// Add a rubber-ink stamp (e.g. APPROVED) to a page
+    Stamp {
+        input: PathBuf,
+        #[arg(long)]
+        label: String,
+        #[arg(long, default_value_t = 1)]
+        page: u32,
+        /// Stamp box as "x,y,width,height" page fractions
+        #[arg(long, default_value = "0.62,0.06,0.32,0.10")]
+        rect: String,
+        /// Ink color as RRGGBB
+        #[arg(long, default_value = "b91c1c")]
+        color: String,
+        #[arg(short, long)]
+        output: PathBuf,
+    },
+    /// Reverse the page order (all pages, or only the selected range in place)
+    ReversePages {
+        input: PathBuf,
+        /// Optional page list or range to reverse in place, e.g. "2-5"
+        #[arg(long)]
+        pages: Option<String>,
+        #[arg(short, long)]
+        output: PathBuf,
+    },
+    /// Move selected pages to a new 1-based position (the page they land before;
+    /// use total+1 to move to the end)
+    MovePages {
+        input: PathBuf,
+        /// Page list or range to move, e.g. "1,5-9,12"
+        #[arg(long)]
+        pages: String,
+        #[arg(long)]
+        to: u32,
+        #[arg(short, long)]
+        output: PathBuf,
+    },
+    /// Add a sticky-note comment to a page
+    Comment {
+        input: PathBuf,
+        #[arg(long)]
+        text: String,
+        #[arg(long, default_value_t = 1)]
+        page: u32,
+        #[arg(long, default_value = "Paperbat")]
+        author: String,
+        #[arg(long, default_value_t = 0.08)]
+        x: f32,
+        #[arg(long, default_value_t = 0.08)]
+        y: f32,
+        #[arg(short, long)]
+        output: PathBuf,
+    },
+    /// Highlight a page region given as "x,y,width,height" page fractions
+    Highlight {
+        input: PathBuf,
+        #[arg(long, default_value_t = 1)]
+        page: u32,
+        #[arg(long)]
+        rect: String,
+        /// Highlight color as RRGGBB
+        #[arg(long, default_value = "fde047")]
+        color: String,
+        #[arg(short, long)]
+        output: PathBuf,
+    },
+    /// Add free-form text onto a page at normalized coordinates
+    AddText {
+        input: PathBuf,
+        #[arg(long)]
+        text: String,
+        #[arg(long, default_value_t = 1)]
+        page: u32,
+        #[arg(long, default_value_t = 0.10)]
+        x: f32,
+        #[arg(long, default_value_t = 0.10)]
+        y: f32,
+        #[arg(long, default_value_t = 14.0)]
+        size: f32,
+        /// Text color as RRGGBB
+        #[arg(long, default_value = "111827")]
+        color: String,
+        #[arg(short, long)]
+        output: PathBuf,
+    },
     /// Generate a clean multi-page sample PDF for testing
     Sample {
         #[arg(short, long, default_value = "sample.pdf")]
@@ -532,6 +647,94 @@ fn parse_rect(spec: &str) -> Result<NormalizedRect, String> {
         }),
         _ => Err(format!("Invalid box '{spec}', expected x,y,width,height")),
     }
+}
+
+/// Built-in template kind from its CLI/MCP name.
+pub(crate) fn parse_template_kind(name: &str) -> Result<TemplateKind, String> {
+    match name.trim().to_ascii_lowercase().as_str() {
+        "invoice" => Ok(TemplateKind::Invoice),
+        "resume" => Ok(TemplateKind::Resume),
+        "meeting-notes" | "meeting_notes" => Ok(TemplateKind::MeetingNotes),
+        "flyer" => Ok(TemplateKind::Flyer),
+        "cover-letter" | "cover_letter" => Ok(TemplateKind::CoverLetter),
+        "proposal" => Ok(TemplateKind::Proposal),
+        "contract" => Ok(TemplateKind::Contract),
+        "certificate" => Ok(TemplateKind::Certificate),
+        other => Err(format!(
+            "Unknown template '{other}'; expected invoice, resume, meeting-notes, flyer, cover-letter, proposal, contract, or certificate"
+        )),
+    }
+}
+
+/// Page order after reversing all pages, or only the selected positions in place.
+pub(crate) fn reversed_page_order(total: u32, selected: Option<&[u32]>) -> Vec<u32> {
+    let mut order: Vec<u32> = (1..=total).collect();
+    match selected {
+        None => order.reverse(),
+        Some(pages) => {
+            let mut positions: Vec<usize> = pages
+                .iter()
+                .filter(|&&p| p >= 1 && p <= total)
+                .map(|&p| (p - 1) as usize)
+                .collect();
+            positions.sort_unstable();
+            positions.dedup();
+            let values: Vec<u32> = positions.iter().map(|&i| order[i]).collect();
+            for (pos, value) in positions.into_iter().zip(values.into_iter().rev()) {
+                order[pos] = value;
+            }
+        }
+    }
+    order
+}
+
+/// Page order after moving the selected pages so they land before 1-based `to`
+/// (`total + 1` moves them to the end). Selected pages keep their relative order.
+pub(crate) fn moved_page_order(total: u32, selected: &[u32], to: u32) -> Result<Vec<u32>, String> {
+    if to == 0 || to > total + 1 {
+        return Err(format!(
+            "Destination page {to} out of range (document has {total} pages; use 1..={})",
+            total + 1
+        ));
+    }
+    let mut moving: Vec<u32> = Vec::new();
+    for &page in selected {
+        if page == 0 || page > total {
+            return Err(format!(
+                "Page {page} out of range (document has {total} pages)"
+            ));
+        }
+        if !moving.contains(&page) {
+            moving.push(page);
+        }
+    }
+    if moving.is_empty() {
+        return Err("No pages selected to move".to_string());
+    }
+    let rest: Vec<u32> = (1..=total).filter(|p| !moving.contains(p)).collect();
+    // Insertion index in `rest`: pages before the destination that are not moving.
+    let insert_at = rest.iter().take_while(|&&p| p < to).count();
+    let mut order = Vec::with_capacity(total as usize);
+    order.extend_from_slice(&rest[..insert_at]);
+    order.extend_from_slice(&moving);
+    order.extend_from_slice(&rest[insert_at..]);
+    Ok(order)
+}
+
+/// Apply a 1-based page order through the core reorder engine.
+pub(crate) fn apply_page_order(
+    input: &std::path::Path,
+    order: &[u32],
+    output: &std::path::Path,
+) -> Result<u32, String> {
+    let transforms: Vec<PageTransform> = order
+        .iter()
+        .map(|&source_page| PageTransform {
+            source_page,
+            rotate_delta: 0,
+        })
+        .collect();
+    reorder_and_transform(input, &transforms, output).map_err(|e| e.to_string())
 }
 
 fn run() -> Result<(), Box<dyn std::error::Error>> {
@@ -1163,6 +1366,125 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
         }
+
+        Commands::WordToPdf { input, output } => {
+            let pages = docx_to_pdf(&input, &output)?;
+            println!(
+                "Converted Word document ({pages} pages) -> {}",
+                output.display()
+            );
+        }
+        Commands::Template { kind, lang, output } => {
+            create_template_pdf_localized(parse_template_kind(&kind)?, &output, &lang)?;
+            println!("Created {kind} template ({lang}) -> {}", output.display());
+        }
+        Commands::Redact {
+            input,
+            page,
+            rect,
+            output,
+        } => {
+            add_redact_rect(&input, page, parse_rect(&rect)?, &output)?;
+            println!("Redacted region on page {page} -> {}", output.display());
+        }
+        Commands::Stamp {
+            input,
+            label,
+            page,
+            rect,
+            color,
+            output,
+        } => {
+            add_stamp(
+                &input,
+                page,
+                &label,
+                parse_rect(&rect)?,
+                parse_hex_color(&color)?,
+                &output,
+            )?;
+            println!("Stamped '{label}' on page {page} -> {}", output.display());
+        }
+        Commands::ReversePages {
+            input,
+            pages,
+            output,
+        } => {
+            let meta = inspect_pdf(&input)?;
+            let selected = match pages {
+                Some(spec) => Some(parse_page_ranges(&spec, meta.page_count)?),
+                None => None,
+            };
+            let order = reversed_page_order(meta.page_count, selected.as_deref());
+            let count = apply_page_order(&input, &order, &output)?;
+            println!("Reversed pages ({count} pages) -> {}", output.display());
+        }
+        Commands::MovePages {
+            input,
+            pages,
+            to,
+            output,
+        } => {
+            let meta = inspect_pdf(&input)?;
+            let selected = parse_page_ranges(&pages, meta.page_count)?;
+            let order = moved_page_order(meta.page_count, &selected, to)?;
+            let count = apply_page_order(&input, &order, &output)?;
+            println!(
+                "Moved {} page(s) before page {to} ({count} pages) -> {}",
+                selected.len(),
+                output.display()
+            );
+        }
+        Commands::Comment {
+            input,
+            text,
+            page,
+            author,
+            x,
+            y,
+            output,
+        } => {
+            add_sticky_note(&input, page, &author, &text, x, y, &output)?;
+            println!("Added comment on page {page} -> {}", output.display());
+        }
+        Commands::Highlight {
+            input,
+            page,
+            rect,
+            color,
+            output,
+        } => {
+            add_highlight_rect(
+                &input,
+                page,
+                parse_rect(&rect)?,
+                parse_hex_color(&color)?,
+                &output,
+            )?;
+            println!("Highlighted region on page {page} -> {}", output.display());
+        }
+        Commands::AddText {
+            input,
+            text,
+            page,
+            x,
+            y,
+            size,
+            color,
+            output,
+        } => {
+            add_text_annotation(
+                &input,
+                page,
+                &text,
+                x,
+                y,
+                size,
+                parse_hex_color(&color)?,
+                &output,
+            )?;
+            println!("Added text on page {page} -> {}", output.display());
+        }
         Commands::Sample { output, pages } => {
             create_sample_pdf(&output, pages)?;
             println!("Created {pages}-page sample PDF -> {}", output.display());
@@ -1206,8 +1528,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
             let Some(input) = input else {
                 return Err(
-                    "ocr requires an input PDF (or use --status to list installed engines)"
-                        .into(),
+                    "ocr requires an input PDF (or use --status to list installed engines)".into(),
                 );
             };
             if engine.eq_ignore_ascii_case("ocrs") {
@@ -1282,5 +1603,39 @@ fn main() -> ExitCode {
             eprintln!("error: {e}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn page_order_helpers_reverse_and_move() {
+        assert_eq!(reversed_page_order(4, None), vec![4, 3, 2, 1]);
+        assert_eq!(
+            reversed_page_order(5, Some(&[2, 3, 4])),
+            vec![1, 4, 3, 2, 5]
+        );
+        assert_eq!(moved_page_order(5, &[5], 1).unwrap(), vec![5, 1, 2, 3, 4]);
+        assert_eq!(
+            moved_page_order(5, &[1, 2], 6).unwrap(),
+            vec![3, 4, 5, 1, 2]
+        );
+        assert_eq!(
+            moved_page_order(5, &[2, 4], 3).unwrap(),
+            vec![1, 2, 4, 3, 5]
+        );
+        assert!(moved_page_order(5, &[1], 7).is_err());
+        assert!(moved_page_order(5, &[9], 1).is_err());
+    }
+
+    #[test]
+    fn template_kind_names_parse() {
+        assert!(matches!(
+            parse_template_kind("meeting-notes"),
+            Ok(TemplateKind::MeetingNotes)
+        ));
+        assert!(parse_template_kind("nope").is_err());
     }
 }

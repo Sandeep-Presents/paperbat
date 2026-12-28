@@ -1,11 +1,17 @@
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use pdf_core::{
-    CompressOptions, CompressPreset, CropMargins, HeaderFooterConfig, NormalizedRect,
-    OcrRunOptions, add_header_footer_bates, burst_pdf, compare_pdfs, compress_pdf, crop_pages,
-    export_to_docx, export_to_html, export_to_markdown, extract_text, fill_form_fields,
-    images_to_pdf, insert_blank_page, insert_image_on_page, inspect_pdf, list_bookmarks,
-    list_form_fields, merge_pdfs, ocr_pdf_with_options, parse_page_ranges, preflight_audit,
-    render_page_png, sanitize_metadata, split_pdf, split_pdf_by_bookmarks, summarize_pdf,
+    CertSignOptions, CompressOptions, CompressPreset, CropMargins, HeaderFooterConfig,
+    ImageExportFormat, NormalizedRect, OcrRunOptions, ProtectPermissions, RgbColor,
+    SignatureExtractOptions, SigningIdentity, SigningTime, add_header_footer_bates,
+    add_highlight_rect, add_redact_rect, add_stamp, add_sticky_note, add_text_annotation,
+    add_watermark, burst_pdf, compare_pdfs, compress_pdf, create_template_pdf_localized,
+    crop_pages, docx_to_pdf, export_pages_to_images, export_to_docx, export_to_html,
+    export_to_markdown, extract_signature_image, extract_text, fill_form_fields, images_to_pdf,
+    insert_blank_page, insert_file_pages_after, insert_image_on_page, inspect_pdf,
+    inspect_signatures, list_bookmarks, list_form_fields, merge_pdfs, ocr_pdf_with_options,
+    parse_page_ranges, preflight_audit, protect_pdf_with_permissions, render_page_png,
+    rotate_pages, sanitize_metadata, search_text, sign_pdf_with_certificate, split_pdf,
+    split_pdf_by_bookmarks, stamp_signature_png_pages, summarize_pdf, unlock_pdf,
 };
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -25,6 +31,8 @@ const READ_ONLY_TOOLS: &[&str] = &[
     "pdf_preflight",
     "pdf_compare",
     "pdf_summary",
+    "pdf_signatures",
+    "pdf_search",
 ];
 
 /// Access-control policy for the opt-in stdio MCP server.
@@ -333,321 +341,1036 @@ fn filtered_tool_definitions(policy: &McpSecurityPolicy) -> Value {
 }
 
 fn tool_definitions() -> Value {
+    let mut tools = tool_definitions_part1()
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    if let Some(more) = tool_definitions_part2().as_array() {
+        tools.extend(more.iter().cloned());
+    }
+    Value::Array(tools)
+}
+
+fn tool_definitions_part1() -> Value {
     json!([
-        {
-            "name": "pdf_inspect",
-            "description": "Inspect metadata, page count, dimensions, and encryption status of a local PDF.",
-            "inputSchema": {
-                "type": "object",
-                "properties": { "path": { "type": "string" } },
-                "required": ["path"]
+            {
+                "name": "pdf_inspect",
+                "description": "Inspect metadata, page count, dimensions, and encryption status of a local PDF.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": { "path": { "type": "string" } },
+                    "required": ["path"]
+                }
+            },
+            {
+                "name": "pdf_extract_text",
+                "description": "Extract text from all or specific pages (e.g. '1-3, 5') of a local PDF.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "path": { "type": "string" },
+                        "pages": { "type": "string", "description": "Optional page range like '1-3, 5'" }
+                    },
+                    "required": ["path"]
+                }
+            },
+            {
+                "name": "pdf_render_page",
+                "description": "Render a specific 1-based PDF page to a base64 PNG image for visual inspection.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "path": { "type": "string" },
+                        "page": { "type": "integer", "minimum": 1 },
+                        "scale": { "type": "number", "default": 1.25 }
+                    },
+                    "required": ["path", "page"]
+                }
+            },
+            {
+                "name": "pdf_merge",
+                "description": "Merge multiple PDF files into one output PDF.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "inputs": { "type": "array", "items": { "type": "string" } },
+                        "output": { "type": "string" }
+                    },
+                    "required": ["inputs", "output"]
+                }
+            },
+            {
+                "name": "pdf_split",
+                "description": "Extract selected pages (e.g. '1-3, 5') from a PDF into a new PDF.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "input": { "type": "string" },
+                        "pages": { "type": "string" },
+                        "output": { "type": "string" }
+                    },
+                    "required": ["input", "pages", "output"]
+                }
+            },
+            {
+                "name": "pdf_burst",
+                "description": "Split a PDF into consecutive chunk PDFs of N pages each.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "input": { "type": "string" },
+                        "pages_per_chunk": { "type": "integer", "minimum": 1, "default": 1 },
+                        "output_dir": { "type": "string" }
+                    },
+                    "required": ["input", "output_dir"]
+                }
+            },
+            {
+                "name": "pdf_split_bookmarks",
+                "description": "Split a PDF into chapter/section PDFs based on its bookmarks (outlines).",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "input": { "type": "string" },
+                        "max_depth": { "type": "integer", "minimum": 0, "default": 0 },
+                        "output_dir": { "type": "string" }
+                    },
+                    "required": ["input", "output_dir"]
+                }
+            },
+            {
+                "name": "pdf_compress",
+                "description": "Compress a PDF using light, balanced, or extreme image/stream compression.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "input": { "type": "string" },
+                        "output": { "type": "string" },
+                        "preset": { "type": "string", "enum": ["light", "balanced", "extreme"], "default": "balanced" }
+                    },
+                    "required": ["input", "output"]
+                }
+            },
+            {
+                "name": "pdf_from_images",
+                "description": "Combine PNG/JPEG/WebP images into a single multi-page PDF.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "images": { "type": "array", "items": { "type": "string" } },
+                        "output": { "type": "string" }
+                    },
+                    "required": ["images", "output"]
+                }
+            },
+            {
+                "name": "pdf_export_docx",
+                "description": "Export a PDF to a valid Office Open XML (.docx) Word document offline.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "input": { "type": "string" },
+                        "output": { "type": "string" }
+                    },
+                    "required": ["input", "output"]
+                }
+            },
+            {
+                "name": "pdf_export_md",
+                "description": "Export a PDF to clean Markdown (.md) with page headings.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "input": { "type": "string" },
+                        "output": { "type": "string" }
+                    },
+                    "required": ["input", "output"]
+                }
+            },
+            {
+                "name": "pdf_export_html",
+                "description": "Export a PDF to a standalone responsive HTML5 document.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "input": { "type": "string" },
+                        "output": { "type": "string" }
+                    },
+                    "required": ["input", "output"]
+                }
+            },
+            {
+                "name": "pdf_preflight",
+                "description": "Run a print & archival preflight audit checking fonts, image resolution, metadata, encryption, and page size consistency.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": { "path": { "type": "string" } },
+                    "required": ["path"]
+                }
+            },
+            {
+                "name": "pdf_bookmarks",
+                "description": "List document bookmarks / outlines with page numbers and hierarchy depth.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": { "path": { "type": "string" } },
+                    "required": ["path"]
+                }
+            },
+            {
+                "name": "pdf_list_forms",
+                "description": "List interactive AcroForm fields, their types, values, and read-only status.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": { "path": { "type": "string" } },
+                    "required": ["path"]
+                }
+            },
+            {
+                "name": "pdf_fill_forms",
+                "description": "Fill AcroForm fields by name/value map and set /NeedAppearances true.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "input": { "type": "string" },
+                        "values": { "type": "object", "additionalProperties": { "type": "string" } },
+                        "output": { "type": "string" }
+                    },
+                    "required": ["input", "values", "output"]
+                }
+            },
+            {
+                "name": "pdf_crop",
+                "description": "Crop page margins (0.0..=0.4 fractions) via PDF /CropBox.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "input": { "type": "string" },
+                        "top": { "type": "number", "default": 0.05 },
+                        "bottom": { "type": "number", "default": 0.05 },
+                        "left": { "type": "number", "default": 0.05 },
+                        "right": { "type": "number", "default": 0.05 },
+                        "pages": { "type": "string" },
+                        "output": { "type": "string" }
+                    },
+                    "required": ["input", "output"]
+                }
+            },
+            {
+                "name": "pdf_bates",
+                "description": "Add headers, footers, page numbers, and sequential Bates numbering.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "input": { "type": "string" },
+                        "header": { "type": "string" },
+                        "footer": { "type": "string" },
+                        "page_numbers": { "type": "boolean", "default": true },
+                        "prefix": { "type": "string" },
+                        "start": { "type": "integer", "default": 1 },
+                        "font_size": { "type": "number", "default": 9.0 },
+                        "output": { "type": "string" }
+                    },
+                    "required": ["input", "output"]
+                }
+            },
+            {
+                "name": "pdf_sanitize",
+                "description": "Strip hidden /Info dictionary and XMP /Metadata streams for privacy hygiene.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "input": { "type": "string" },
+                        "output": { "type": "string" }
+                    },
+                    "required": ["input", "output"]
+                }
+            },
+            {
+                "name": "pdf_compare",
+                "description": "Visually and textually compare two PDFs on a 1-based page, returning metrics and a diff image.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "a": { "type": "string" },
+                        "b": { "type": "string" },
+                        "page": { "type": "integer", "minimum": 1, "default": 1 }
+                    },
+                    "required": ["a", "b"]
+                }
+            },
+            {
+                "name": "pdf_summary",
+                "description": "Generate an offline extractive summary with word count, reading time, and key points.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "path": { "type": "string" },
+                        "max_points": { "type": "integer", "default": 5 }
+                    },
+                    "required": ["path"]
+                }
+            },
+            {
+                "name": "pdf_insert_blank",
+                "description": "Insert a blank A4 page after the given 1-based page number (0 inserts at start).",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "input": { "type": "string" },
+                        "after": { "type": "integer", "minimum": 0, "default": 0 },
+                        "output": { "type": "string" }
+                    },
+                    "required": ["input", "output"]
+                }
+            },
+            {
+                "name": "pdf_insert_image",
+                "description": "Insert a PNG/JPEG/WebP image onto a PDF page at normalized coordinates (0..1).",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "input": { "type": "string" },
+                        "page": { "type": "integer", "minimum": 1, "default": 1 },
+                        "image": { "type": "string" },
+                        "x": { "type": "number", "default": 0.1 },
+                        "y": { "type": "number", "default": 0.1 },
+                        "width": { "type": "number", "default": 0.35 },
+                        "height": { "type": "number", "default": 0.25 },
+                        "output": { "type": "string" }
+                    },
+                    "required": ["input", "image", "output"]
+                }
+            },
+            {
+                "name": "pdf_ocr",
+                "description": "Run offline OCR (built-in ocrs, Tesseract, or native Windows OCR) on PDF pages and optionally save a searchable PDF with an invisible text layer.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "input": { "type": "string" },
+                        "output": { "type": "string", "description": "Optional output path for searchable PDF (blocked in --read-only mode)" },
+                        "pages": { "type": "string", "description": "Optional 1-based page range, e.g. '1-3, 5'" },
+                        "lang": { "type": "string", "default": "auto" },
+                        "dpi": { "type": "integer", "minimum": 150, "maximum": 400, "default": 220 },
+                        "engine": { "type": "string", "enum": ["auto", "ocrs", "ppocr", "tesseract", "windows"], "default": "auto" },
+                        "force": { "type": "boolean", "default": false, "description": "Re-OCR pages that already contain extractable text" },
+                        "models_dir": { "type": "string", "description": "Optional directory with ocrs or ppocr ONNX model files" },
+                        "detect_orientation": { "type": "boolean", "default": false, "description": "Correct upside-down lines with the optional PP-OCR orientation model (ppocr engine only)" }
+                    },
+                    "required": ["input"]
+                }
             }
-        },
-        {
-            "name": "pdf_extract_text",
-            "description": "Extract text from all or specific pages (e.g. '1-3, 5') of a local PDF.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "path": { "type": "string" },
-                    "pages": { "type": "string", "description": "Optional page range like '1-3, 5'" }
-                },
-                "required": ["path"]
-            }
-        },
-        {
-            "name": "pdf_render_page",
-            "description": "Render a specific 1-based PDF page to a base64 PNG image for visual inspection.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "path": { "type": "string" },
-                    "page": { "type": "integer", "minimum": 1 },
-                    "scale": { "type": "number", "default": 1.25 }
-                },
-                "required": ["path", "page"]
-            }
-        },
-        {
-            "name": "pdf_merge",
-            "description": "Merge multiple PDF files into one output PDF.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "inputs": { "type": "array", "items": { "type": "string" } },
-                    "output": { "type": "string" }
-                },
-                "required": ["inputs", "output"]
-            }
-        },
-        {
-            "name": "pdf_split",
-            "description": "Extract selected pages (e.g. '1-3, 5') from a PDF into a new PDF.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "input": { "type": "string" },
-                    "pages": { "type": "string" },
-                    "output": { "type": "string" }
-                },
-                "required": ["input", "pages", "output"]
-            }
-        },
-        {
-            "name": "pdf_burst",
-            "description": "Split a PDF into consecutive chunk PDFs of N pages each.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "input": { "type": "string" },
-                    "pages_per_chunk": { "type": "integer", "minimum": 1, "default": 1 },
-                    "output_dir": { "type": "string" }
-                },
-                "required": ["input", "output_dir"]
-            }
-        },
-        {
-            "name": "pdf_split_bookmarks",
-            "description": "Split a PDF into chapter/section PDFs based on its bookmarks (outlines).",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "input": { "type": "string" },
-                    "max_depth": { "type": "integer", "minimum": 0, "default": 0 },
-                    "output_dir": { "type": "string" }
-                },
-                "required": ["input", "output_dir"]
-            }
-        },
-        {
-            "name": "pdf_compress",
-            "description": "Compress a PDF using light, balanced, or extreme image/stream compression.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "input": { "type": "string" },
-                    "output": { "type": "string" },
-                    "preset": { "type": "string", "enum": ["light", "balanced", "extreme"], "default": "balanced" }
-                },
-                "required": ["input", "output"]
-            }
-        },
-        {
-            "name": "pdf_from_images",
-            "description": "Combine PNG/JPEG/WebP images into a single multi-page PDF.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "images": { "type": "array", "items": { "type": "string" } },
-                    "output": { "type": "string" }
-                },
-                "required": ["images", "output"]
-            }
-        },
-        {
-            "name": "pdf_export_docx",
-            "description": "Export a PDF to a valid Office Open XML (.docx) Word document offline.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "input": { "type": "string" },
-                    "output": { "type": "string" }
-                },
-                "required": ["input", "output"]
-            }
-        },
-        {
-            "name": "pdf_export_md",
-            "description": "Export a PDF to clean Markdown (.md) with page headings.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "input": { "type": "string" },
-                    "output": { "type": "string" }
-                },
-                "required": ["input", "output"]
-            }
-        },
-        {
-            "name": "pdf_export_html",
-            "description": "Export a PDF to a standalone responsive HTML5 document.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "input": { "type": "string" },
-                    "output": { "type": "string" }
-                },
-                "required": ["input", "output"]
-            }
-        },
-        {
-            "name": "pdf_preflight",
-            "description": "Run a print & archival preflight audit checking fonts, image resolution, metadata, encryption, and page size consistency.",
-            "inputSchema": {
-                "type": "object",
-                "properties": { "path": { "type": "string" } },
-                "required": ["path"]
-            }
-        },
-        {
-            "name": "pdf_bookmarks",
-            "description": "List document bookmarks / outlines with page numbers and hierarchy depth.",
-            "inputSchema": {
-                "type": "object",
-                "properties": { "path": { "type": "string" } },
-                "required": ["path"]
-            }
-        },
-        {
-            "name": "pdf_list_forms",
-            "description": "List interactive AcroForm fields, their types, values, and read-only status.",
-            "inputSchema": {
-                "type": "object",
-                "properties": { "path": { "type": "string" } },
-                "required": ["path"]
-            }
-        },
-        {
-            "name": "pdf_fill_forms",
-            "description": "Fill AcroForm fields by name/value map and set /NeedAppearances true.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "input": { "type": "string" },
-                    "values": { "type": "object", "additionalProperties": { "type": "string" } },
-                    "output": { "type": "string" }
-                },
-                "required": ["input", "values", "output"]
-            }
-        },
-        {
-            "name": "pdf_crop",
-            "description": "Crop page margins (0.0..=0.4 fractions) via PDF /CropBox.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "input": { "type": "string" },
-                    "top": { "type": "number", "default": 0.05 },
-                    "bottom": { "type": "number", "default": 0.05 },
-                    "left": { "type": "number", "default": 0.05 },
-                    "right": { "type": "number", "default": 0.05 },
-                    "pages": { "type": "string" },
-                    "output": { "type": "string" }
-                },
-                "required": ["input", "output"]
-            }
-        },
-        {
-            "name": "pdf_bates",
-            "description": "Add headers, footers, page numbers, and sequential Bates numbering.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "input": { "type": "string" },
-                    "header": { "type": "string" },
-                    "footer": { "type": "string" },
-                    "page_numbers": { "type": "boolean", "default": true },
-                    "prefix": { "type": "string" },
-                    "start": { "type": "integer", "default": 1 },
-                    "font_size": { "type": "number", "default": 9.0 },
-                    "output": { "type": "string" }
-                },
-                "required": ["input", "output"]
-            }
-        },
-        {
-            "name": "pdf_sanitize",
-            "description": "Strip hidden /Info dictionary and XMP /Metadata streams for privacy hygiene.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "input": { "type": "string" },
-                    "output": { "type": "string" }
-                },
-                "required": ["input", "output"]
-            }
-        },
-        {
-            "name": "pdf_compare",
-            "description": "Visually and textually compare two PDFs on a 1-based page, returning metrics and a diff image.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "a": { "type": "string" },
-                    "b": { "type": "string" },
-                    "page": { "type": "integer", "minimum": 1, "default": 1 }
-                },
-                "required": ["a", "b"]
-            }
-        },
-        {
-            "name": "pdf_summary",
-            "description": "Generate an offline extractive summary with word count, reading time, and key points.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "path": { "type": "string" },
-                    "max_points": { "type": "integer", "default": 5 }
-                },
-                "required": ["path"]
-            }
-        },
-        {
-            "name": "pdf_insert_blank",
-            "description": "Insert a blank A4 page after the given 1-based page number (0 inserts at start).",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "input": { "type": "string" },
-                    "after": { "type": "integer", "minimum": 0, "default": 0 },
-                    "output": { "type": "string" }
-                },
-                "required": ["input", "output"]
-            }
-        },
-        {
-            "name": "pdf_insert_image",
-            "description": "Insert a PNG/JPEG/WebP image onto a PDF page at normalized coordinates (0..1).",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "input": { "type": "string" },
-                    "page": { "type": "integer", "minimum": 1, "default": 1 },
-                    "image": { "type": "string" },
-                    "x": { "type": "number", "default": 0.1 },
-                    "y": { "type": "number", "default": 0.1 },
-                    "width": { "type": "number", "default": 0.35 },
-                    "height": { "type": "number", "default": 0.25 },
-                    "output": { "type": "string" }
-                },
-                "required": ["input", "image", "output"]
-            }
-        },
-        {
-            "name": "pdf_ocr",
-            "description": "Run offline OCR (built-in ocrs, Tesseract, or native Windows OCR) on PDF pages and optionally save a searchable PDF with an invisible text layer.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "input": { "type": "string" },
-                    "output": { "type": "string", "description": "Optional output path for searchable PDF (blocked in --read-only mode)" },
-                    "pages": { "type": "string", "description": "Optional 1-based page range, e.g. '1-3, 5'" },
-                    "lang": { "type": "string", "default": "auto" },
-                    "dpi": { "type": "integer", "minimum": 150, "maximum": 400, "default": 220 },
-                    "engine": { "type": "string", "enum": ["auto", "ocrs", "ppocr", "tesseract", "windows"], "default": "auto" },
-                    "force": { "type": "boolean", "default": false, "description": "Re-OCR pages that already contain extractable text" },
-                    "models_dir": { "type": "string", "description": "Optional directory with ocrs or ppocr ONNX model files" },
-                    "detect_orientation": { "type": "boolean", "default": false, "description": "Correct upside-down lines with the optional PP-OCR orientation model (ppocr engine only)" }
-                },
-                "required": ["input"]
-            }
-        }
     ])
 }
 
+fn tool_definitions_part2() -> Value {
+    json!([
+        {
+            "name": "pdf_word_to_pdf",
+            "description": "Convert a Word (.docx) document to PDF with the built-in converter.",
+            "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                            "input": {
+                                    "type": "string"
+                            },
+                            "output": {
+                                    "type": "string"
+                            }
+                    },
+                    "required": [
+                            "input",
+                            "output"
+                    ]
+            }
+    },
+    {
+            "name": "pdf_template",
+            "description": "Create a PDF from a built-in template; ar/fa/ckb/kmr are fully localized, other languages fall back to English.",
+            "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                            "kind": {
+                                    "type": "string",
+                                    "enum": [
+                                            "invoice",
+                                            "resume",
+                                            "meeting-notes",
+                                            "flyer",
+                                            "cover-letter",
+                                            "proposal",
+                                            "contract",
+                                            "certificate"
+                                    ]
+                            },
+                            "lang": {
+                                    "type": "string",
+                                    "default": "en"
+                            },
+                            "output": {
+                                    "type": "string"
+                            }
+                    },
+                    "required": [
+                            "kind",
+                            "output"
+                    ]
+            }
+    },
+    {
+            "name": "pdf_redact",
+            "description": "Permanently redact a page region (normalized x/y/width/height fractions): removes text, images, and annotations under it, then paints an opaque box.",
+            "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                            "input": {
+                                    "type": "string"
+                            },
+                            "page": {
+                                    "type": "integer",
+                                    "minimum": 1,
+                                    "default": 1
+                            },
+                            "x": {
+                                    "type": "number",
+                                    "default": 0.1
+                            },
+                            "y": {
+                                    "type": "number",
+                                    "default": 0.1
+                            },
+                            "width": {
+                                    "type": "number",
+                                    "default": 0.3
+                            },
+                            "height": {
+                                    "type": "number",
+                                    "default": 0.1
+                            },
+                            "output": {
+                                    "type": "string"
+                            }
+                    },
+                    "required": [
+                            "input",
+                            "output"
+                    ]
+            }
+    },
+    {
+            "name": "pdf_stamp",
+            "description": "Add a rubber-ink stamp (e.g. APPROVED) to a page.",
+            "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                            "input": {
+                                    "type": "string"
+                            },
+                            "label": {
+                                    "type": "string"
+                            },
+                            "page": {
+                                    "type": "integer",
+                                    "minimum": 1,
+                                    "default": 1
+                            },
+                            "x": {
+                                    "type": "number",
+                                    "default": 0.62
+                            },
+                            "y": {
+                                    "type": "number",
+                                    "default": 0.06
+                            },
+                            "width": {
+                                    "type": "number",
+                                    "default": 0.32
+                            },
+                            "height": {
+                                    "type": "number",
+                                    "default": 0.1
+                            },
+                            "color": {
+                                    "type": "string",
+                                    "default": "b91c1c",
+                                    "description": "Ink color as RRGGBB"
+                            },
+                            "output": {
+                                    "type": "string"
+                            }
+                    },
+                    "required": [
+                            "input",
+                            "label",
+                            "output"
+                    ]
+            }
+    },
+    {
+            "name": "pdf_reverse_pages",
+            "description": "Reverse the page order (all pages, or only the selected range in place).",
+            "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                            "input": {
+                                    "type": "string"
+                            },
+                            "pages": {
+                                    "type": "string",
+                                    "description": "Optional page range like '2-5' to reverse in place"
+                            },
+                            "output": {
+                                    "type": "string"
+                            }
+                    },
+                    "required": [
+                            "input",
+                            "output"
+                    ]
+            }
+    },
+    {
+            "name": "pdf_move_pages",
+            "description": "Move selected pages so they land before the given 1-based page (total+1 moves to the end).",
+            "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                            "input": {
+                                    "type": "string"
+                            },
+                            "pages": {
+                                    "type": "string"
+                            },
+                            "to": {
+                                    "type": "integer",
+                                    "minimum": 1
+                            },
+                            "output": {
+                                    "type": "string"
+                            }
+                    },
+                    "required": [
+                            "input",
+                            "pages",
+                            "to",
+                            "output"
+                    ]
+            }
+    },
+    {
+            "name": "pdf_comment",
+            "description": "Add a sticky-note comment to a page.",
+            "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                            "input": {
+                                    "type": "string"
+                            },
+                            "text": {
+                                    "type": "string"
+                            },
+                            "page": {
+                                    "type": "integer",
+                                    "minimum": 1,
+                                    "default": 1
+                            },
+                            "author": {
+                                    "type": "string",
+                                    "default": "Paperbat"
+                            },
+                            "x": {
+                                    "type": "number",
+                                    "default": 0.08
+                            },
+                            "y": {
+                                    "type": "number",
+                                    "default": 0.08
+                            },
+                            "output": {
+                                    "type": "string"
+                            }
+                    },
+                    "required": [
+                            "input",
+                            "text",
+                            "output"
+                    ]
+            }
+    },
+    {
+            "name": "pdf_highlight",
+            "description": "Highlight a page region (normalized fractions).",
+            "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                            "input": {
+                                    "type": "string"
+                            },
+                            "page": {
+                                    "type": "integer",
+                                    "minimum": 1,
+                                    "default": 1
+                            },
+                            "x": {
+                                    "type": "number",
+                                    "default": 0.1
+                            },
+                            "y": {
+                                    "type": "number",
+                                    "default": 0.1
+                            },
+                            "width": {
+                                    "type": "number",
+                                    "default": 0.3
+                            },
+                            "height": {
+                                    "type": "number",
+                                    "default": 0.1
+                            },
+                            "color": {
+                                    "type": "string",
+                                    "default": "fde047"
+                            },
+                            "output": {
+                                    "type": "string"
+                            }
+                    },
+                    "required": [
+                            "input",
+                            "output"
+                    ]
+            }
+    },
+    {
+            "name": "pdf_add_text",
+            "description": "Add free-form text onto a page at normalized coordinates.",
+            "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                            "input": {
+                                    "type": "string"
+                            },
+                            "text": {
+                                    "type": "string"
+                            },
+                            "page": {
+                                    "type": "integer",
+                                    "minimum": 1,
+                                    "default": 1
+                            },
+                            "x": {
+                                    "type": "number",
+                                    "default": 0.1
+                            },
+                            "y": {
+                                    "type": "number",
+                                    "default": 0.1
+                            },
+                            "size": {
+                                    "type": "number",
+                                    "default": 14
+                            },
+                            "color": {
+                                    "type": "string",
+                                    "default": "111827"
+                            },
+                            "output": {
+                                    "type": "string"
+                            }
+                    },
+                    "required": [
+                            "input",
+                            "text",
+                            "output"
+                    ]
+            }
+    },
+    {
+            "name": "pdf_rotate",
+            "description": "Rotate all or selected pages by 90, 180, or 270 degrees.",
+            "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                            "input": {
+                                    "type": "string"
+                            },
+                            "degrees": {
+                                    "type": "integer"
+                            },
+                            "pages": {
+                                    "type": "string"
+                            },
+                            "output": {
+                                    "type": "string"
+                            }
+                    },
+                    "required": [
+                            "input",
+                            "degrees",
+                            "output"
+                    ]
+            }
+    },
+    {
+            "name": "pdf_insert_file",
+            "description": "Insert all pages from a PDF, Word (.docx), or image after the given 1-based page (0 inserts at start).",
+            "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                            "input": {
+                                    "type": "string"
+                            },
+                            "file": {
+                                    "type": "string"
+                            },
+                            "after": {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "default": 0
+                            },
+                            "output": {
+                                    "type": "string"
+                            }
+                    },
+                    "required": [
+                            "input",
+                            "file",
+                            "output"
+                    ]
+            }
+    },
+    {
+            "name": "pdf_sign",
+            "description": "Stamp a transparent PNG signature onto one or more pages.",
+            "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                            "input": {
+                                    "type": "string"
+                            },
+                            "signature": {
+                                    "type": "string"
+                            },
+                            "page": {
+                                    "type": "integer",
+                                    "minimum": 1,
+                                    "default": 1
+                            },
+                            "pages": {
+                                    "type": "string",
+                                    "description": "Optional page list/range or 'all'"
+                            },
+                            "x": {
+                                    "type": "number",
+                                    "default": 0.6
+                            },
+                            "y": {
+                                    "type": "number",
+                                    "default": 0.8
+                            },
+                            "width": {
+                                    "type": "number",
+                                    "default": 0.25
+                            },
+                            "height": {
+                                    "type": "number",
+                                    "default": 0.08
+                            },
+                            "output": {
+                                    "type": "string"
+                            }
+                    },
+                    "required": [
+                            "input",
+                            "signature",
+                            "output"
+                    ]
+            }
+    },
+    {
+            "name": "pdf_cut_signature",
+            "description": "Cut a handwritten signature out of a photo or scan into a transparent PNG.",
+            "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                            "image": {
+                                    "type": "string"
+                            },
+                            "sensitivity": {
+                                    "type": "number",
+                                    "default": 0.5
+                            },
+                            "ink": {
+                                    "type": "string",
+                                    "description": "Optional RRGGBB repaint color"
+                            },
+                            "output": {
+                                    "type": "string"
+                            }
+                    },
+                    "required": [
+                            "image",
+                            "output"
+                    ]
+            }
+    },
+    {
+            "name": "pdf_sign_cert",
+            "description": "Sign a PDF with a certificate from a .p12/.pfx digital ID. The ID password is passed as an argument; prefer a dedicated ID for agent use.",
+            "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                            "input": {
+                                    "type": "string"
+                            },
+                            "id": {
+                                    "type": "string"
+                            },
+                            "password": {
+                                    "type": "string"
+                            },
+                            "page": {
+                                    "type": "integer",
+                                    "minimum": 1,
+                                    "default": 1
+                            },
+                            "reason": {
+                                    "type": "string"
+                            },
+                            "location": {
+                                    "type": "string"
+                            },
+                            "lock": {
+                                    "type": "boolean",
+                                    "default": false
+                            },
+                            "output": {
+                                    "type": "string"
+                            }
+                    },
+                    "required": [
+                            "input",
+                            "id",
+                            "password",
+                            "output"
+                    ]
+            }
+    },
+    {
+            "name": "pdf_signatures",
+            "description": "Inspect digital signature fields, certificate details, and signature validity.",
+            "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                            "path": {
+                                    "type": "string"
+                            }
+                    },
+                    "required": [
+                            "path"
+                    ]
+            }
+    },
+    {
+            "name": "pdf_to_images",
+            "description": "Export PDF pages as PNG or JPEG images into a directory.",
+            "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                            "input": {
+                                    "type": "string"
+                            },
+                            "output_dir": {
+                                    "type": "string"
+                            },
+                            "format": {
+                                    "type": "string",
+                                    "enum": [
+                                            "png",
+                                            "jpeg"
+                                    ],
+                                    "default": "png"
+                            },
+                            "dpi": {
+                                    "type": "number",
+                                    "default": 150
+                            },
+                            "pages": {
+                                    "type": "string"
+                            }
+                    },
+                    "required": [
+                            "input",
+                            "output_dir"
+                    ]
+            }
+    },
+    {
+            "name": "pdf_protect",
+            "description": "Password-protect a PDF using AES-256 encryption, with optional permission restrictions. The password is passed as an argument.",
+            "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                            "input": {
+                                    "type": "string"
+                            },
+                            "password": {
+                                    "type": "string"
+                            },
+                            "no_print": {
+                                    "type": "boolean",
+                                    "default": false
+                            },
+                            "no_copy": {
+                                    "type": "boolean",
+                                    "default": false
+                            },
+                            "no_modify": {
+                                    "type": "boolean",
+                                    "default": false
+                            },
+                            "no_annotate": {
+                                    "type": "boolean",
+                                    "default": false
+                            },
+                            "no_fill_forms": {
+                                    "type": "boolean",
+                                    "default": false
+                            },
+                            "no_assemble": {
+                                    "type": "boolean",
+                                    "default": false
+                            },
+                            "no_high_quality_print": {
+                                    "type": "boolean",
+                                    "default": false
+                            },
+                            "output": {
+                                    "type": "string"
+                            }
+                    },
+                    "required": [
+                            "input",
+                            "password",
+                            "output"
+                    ]
+            }
+    },
+    {
+            "name": "pdf_unlock",
+            "description": "Remove password protection from an encrypted PDF. The password is passed as an argument.",
+            "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                            "input": {
+                                    "type": "string"
+                            },
+                            "password": {
+                                    "type": "string"
+                            },
+                            "output": {
+                                    "type": "string"
+                            }
+                    },
+                    "required": [
+                            "input",
+                            "password",
+                            "output"
+                    ]
+            }
+    },
+    {
+            "name": "pdf_watermark",
+            "description": "Add a centered diagonal watermark across every page.",
+            "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                            "input": {
+                                    "type": "string"
+                            },
+                            "text": {
+                                    "type": "string"
+                            },
+                            "opacity": {
+                                    "type": "number",
+                                    "default": 0.22
+                            },
+                            "size": {
+                                    "type": "number",
+                                    "default": 54
+                            },
+                            "output": {
+                                    "type": "string"
+                            }
+                    },
+                    "required": [
+                            "input",
+                            "text",
+                            "output"
+                    ]
+            }
+    },
+    {
+            "name": "pdf_search",
+            "description": "Search for text across all pages of a PDF.",
+            "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                            "path": {
+                                    "type": "string"
+                            },
+                            "query": {
+                                    "type": "string"
+                            }
+                    },
+                    "required": [
+                            "path",
+                            "query"
+                    ]
+            }
+    }
+        ])
+}
+
 fn to_pretty_json<T: serde::Serialize>(value: &T) -> Result<String, String> {
-    serde_json::to_string_pretty(value)
-        .map_err(|e| format!("Failed to serialize MCP result: {e}"))
+    serde_json::to_string_pretty(value).map_err(|e| format!("Failed to serialize MCP result: {e}"))
+}
+
+/// Normalized rectangle argument with per-tool defaults.
+fn rect_arg(args: &Value, x: f32, y: f32, width: f32, height: f32) -> NormalizedRect {
+    NormalizedRect {
+        x: args.get("x").and_then(Value::as_f64).unwrap_or(x as f64) as f32,
+        y: args.get("y").and_then(Value::as_f64).unwrap_or(y as f64) as f32,
+        width: args
+            .get("width")
+            .and_then(Value::as_f64)
+            .unwrap_or(width as f64) as f32,
+        height: args
+            .get("height")
+            .and_then(Value::as_f64)
+            .unwrap_or(height as f64) as f32,
+    }
+}
+
+/// RRGGBB color argument with a per-tool default.
+fn color_arg(args: &Value, default: &str) -> Result<RgbColor, String> {
+    parse_color(args.get("color").and_then(Value::as_str).unwrap_or(default))
+}
+
+fn parse_color(hex: &str) -> Result<RgbColor, String> {
+    let digits = hex.trim().trim_start_matches('#');
+    match u32::from_str_radix(digits, 16) {
+        Ok(v) if digits.len() == 6 => {
+            let channel = |shift: u32| (v >> shift & 0xFF) as f32 / 255.0;
+            Ok(RgbColor {
+                r: channel(16),
+                g: channel(8),
+                b: channel(0),
+            })
+        }
+        _ => Err(format!("Invalid color '{hex}', expected RRGGBB")),
+    }
 }
 
 fn dispatch_tool(name: &str, args: &Value, policy: &McpSecurityPolicy) -> Result<Value, String> {
@@ -742,10 +1465,7 @@ fn dispatch_tool(name: &str, args: &Value, policy: &McpSecurityPolicy) -> Result
         }
         "pdf_split_bookmarks" => {
             let input = policy.check_read_path(&get_str("input")?)?;
-            let max_depth = args
-                .get("max_depth")
-                .and_then(Value::as_u64)
-                .unwrap_or(0) as u32;
+            let max_depth = args.get("max_depth").and_then(Value::as_u64).unwrap_or(0) as u32;
             let output_dir = policy.check_write_dir(&get_str("output_dir")?)?;
             let parts = split_pdf_by_bookmarks(&input, max_depth, &output_dir)
                 .map_err(|e| e.to_string())?;
@@ -994,6 +1714,333 @@ fn dispatch_tool(name: &str, args: &Value, policy: &McpSecurityPolicy) -> Result
                 json!([{ "type": "text", "text": format!("Inserted image on page {page} -> {}", output.display()) }]),
             )
         }
+
+        "pdf_word_to_pdf" => {
+            let input = policy.check_read_path(&get_str("input")?)?;
+            let output = policy.check_write_file(&get_str("output")?)?;
+            let pages = docx_to_pdf(&input, &output).map_err(|e| e.to_string())?;
+            Ok(
+                json!([{ "type": "text", "text": format!("Converted Word document ({pages} pages) -> {}", output.display()) }]),
+            )
+        }
+        "pdf_template" => {
+            let kind = crate::parse_template_kind(&get_str("kind")?)?;
+            let lang = args.get("lang").and_then(Value::as_str).unwrap_or("en");
+            let output = policy.check_write_file(&get_str("output")?)?;
+            create_template_pdf_localized(kind, &output, lang).map_err(|e| e.to_string())?;
+            Ok(
+                json!([{ "type": "text", "text": format!("Created template ({lang}) -> {}", output.display()) }]),
+            )
+        }
+        "pdf_redact" => {
+            let input = policy.check_read_path(&get_str("input")?)?;
+            let output = policy.check_write_file(&get_str("output")?)?;
+            let page = args.get("page").and_then(Value::as_u64).unwrap_or(1) as u32;
+            add_redact_rect(&input, page, rect_arg(args, 0.1, 0.1, 0.3, 0.1), &output)
+                .map_err(|e| e.to_string())?;
+            Ok(
+                json!([{ "type": "text", "text": format!("Redacted region on page {page} -> {}", output.display()) }]),
+            )
+        }
+        "pdf_stamp" => {
+            let input = policy.check_read_path(&get_str("input")?)?;
+            let output = policy.check_write_file(&get_str("output")?)?;
+            let page = args.get("page").and_then(Value::as_u64).unwrap_or(1) as u32;
+            let label = get_str("label")?;
+            add_stamp(
+                &input,
+                page,
+                &label,
+                rect_arg(args, 0.62, 0.06, 0.32, 0.1),
+                color_arg(args, "b91c1c")?,
+                &output,
+            )
+            .map_err(|e| e.to_string())?;
+            Ok(
+                json!([{ "type": "text", "text": format!("Stamped '{label}' on page {page} -> {}", output.display()) }]),
+            )
+        }
+        "pdf_reverse_pages" => {
+            let input = policy.check_read_path(&get_str("input")?)?;
+            let output = policy.check_write_file(&get_str("output")?)?;
+            let meta = inspect_pdf(&input).map_err(|e| e.to_string())?;
+            let selected = match args.get("pages").and_then(Value::as_str) {
+                Some(spec) if !spec.trim().is_empty() => {
+                    Some(parse_page_ranges(spec, meta.page_count).map_err(|e| e.to_string())?)
+                }
+                _ => None,
+            };
+            let order = crate::reversed_page_order(meta.page_count, selected.as_deref());
+            let count = crate::apply_page_order(&input, &order, &output)?;
+            Ok(
+                json!([{ "type": "text", "text": format!("Reversed pages ({count} pages) -> {}", output.display()) }]),
+            )
+        }
+        "pdf_move_pages" => {
+            let input = policy.check_read_path(&get_str("input")?)?;
+            let output = policy.check_write_file(&get_str("output")?)?;
+            let meta = inspect_pdf(&input).map_err(|e| e.to_string())?;
+            let selected = parse_page_ranges(&get_str("pages")?, meta.page_count)
+                .map_err(|e| e.to_string())?;
+            let to = args
+                .get("to")
+                .and_then(Value::as_u64)
+                .ok_or_else(|| "Missing required integer argument 'to'".to_string())?
+                as u32;
+            let order = crate::moved_page_order(meta.page_count, &selected, to)?;
+            let count = crate::apply_page_order(&input, &order, &output)?;
+            Ok(
+                json!([{ "type": "text", "text": format!("Moved {} page(s) before page {to} ({count} pages) -> {}", selected.len(), output.display()) }]),
+            )
+        }
+        "pdf_comment" => {
+            let input = policy.check_read_path(&get_str("input")?)?;
+            let output = policy.check_write_file(&get_str("output")?)?;
+            let page = args.get("page").and_then(Value::as_u64).unwrap_or(1) as u32;
+            add_sticky_note(
+                &input,
+                page,
+                args.get("author")
+                    .and_then(Value::as_str)
+                    .unwrap_or("Paperbat"),
+                &get_str("text")?,
+                args.get("x").and_then(Value::as_f64).unwrap_or(0.08) as f32,
+                args.get("y").and_then(Value::as_f64).unwrap_or(0.08) as f32,
+                &output,
+            )
+            .map_err(|e| e.to_string())?;
+            Ok(
+                json!([{ "type": "text", "text": format!("Added comment on page {page} -> {}", output.display()) }]),
+            )
+        }
+        "pdf_highlight" => {
+            let input = policy.check_read_path(&get_str("input")?)?;
+            let output = policy.check_write_file(&get_str("output")?)?;
+            let page = args.get("page").and_then(Value::as_u64).unwrap_or(1) as u32;
+            add_highlight_rect(
+                &input,
+                page,
+                rect_arg(args, 0.1, 0.1, 0.3, 0.1),
+                color_arg(args, "fde047")?,
+                &output,
+            )
+            .map_err(|e| e.to_string())?;
+            Ok(
+                json!([{ "type": "text", "text": format!("Highlighted region on page {page} -> {}", output.display()) }]),
+            )
+        }
+        "pdf_add_text" => {
+            let input = policy.check_read_path(&get_str("input")?)?;
+            let output = policy.check_write_file(&get_str("output")?)?;
+            let page = args.get("page").and_then(Value::as_u64).unwrap_or(1) as u32;
+            add_text_annotation(
+                &input,
+                page,
+                &get_str("text")?,
+                args.get("x").and_then(Value::as_f64).unwrap_or(0.1) as f32,
+                args.get("y").and_then(Value::as_f64).unwrap_or(0.1) as f32,
+                args.get("size").and_then(Value::as_f64).unwrap_or(14.0) as f32,
+                color_arg(args, "111827")?,
+                &output,
+            )
+            .map_err(|e| e.to_string())?;
+            Ok(
+                json!([{ "type": "text", "text": format!("Added text on page {page} -> {}", output.display()) }]),
+            )
+        }
+        "pdf_rotate" => {
+            let input = policy.check_read_path(&get_str("input")?)?;
+            let output = policy.check_write_file(&get_str("output")?)?;
+            let degrees = args
+                .get("degrees")
+                .and_then(Value::as_i64)
+                .ok_or_else(|| "Missing required integer argument 'degrees'".to_string())?
+                as i32;
+            let pages = match args.get("pages").and_then(Value::as_str) {
+                Some(spec) if !spec.trim().is_empty() => {
+                    let meta = inspect_pdf(&input).map_err(|e| e.to_string())?;
+                    Some(parse_page_ranges(spec, meta.page_count).map_err(|e| e.to_string())?)
+                }
+                _ => None,
+            };
+            let count = rotate_pages(&input, pages.as_deref(), degrees, &output)
+                .map_err(|e| e.to_string())?;
+            Ok(
+                json!([{ "type": "text", "text": format!("Rotated {count} page(s) by {degrees} degrees -> {}", output.display()) }]),
+            )
+        }
+        "pdf_insert_file" => {
+            let input = policy.check_read_path(&get_str("input")?)?;
+            let file = policy.check_read_path(&get_str("file")?)?;
+            let output = policy.check_write_file(&get_str("output")?)?;
+            let after = args.get("after").and_then(Value::as_u64).unwrap_or(0) as u32;
+            let inserted = insert_file_pages_after(&input, &file, after, &output)
+                .map_err(|e| e.to_string())?;
+            Ok(
+                json!([{ "type": "text", "text": format!("Inserted {inserted} page(s) -> {}", output.display()) }]),
+            )
+        }
+        "pdf_sign" => {
+            let input = policy.check_read_path(&get_str("input")?)?;
+            let signature = policy.check_read_path(&get_str("signature")?)?;
+            let output = policy.check_write_file(&get_str("output")?)?;
+            let sig_bytes = std::fs::read(&signature).map_err(|e| e.to_string())?;
+            let target_pages = match args.get("pages").and_then(Value::as_str) {
+                Some(spec) if spec.trim().eq_ignore_ascii_case("all") => {
+                    let meta = inspect_pdf(&input).map_err(|e| e.to_string())?;
+                    (1..=meta.page_count).collect::<Vec<_>>()
+                }
+                Some(spec) if !spec.trim().is_empty() => {
+                    let meta = inspect_pdf(&input).map_err(|e| e.to_string())?;
+                    parse_page_ranges(spec, meta.page_count).map_err(|e| e.to_string())?
+                }
+                _ => vec![args.get("page").and_then(Value::as_u64).unwrap_or(1) as u32],
+            };
+            stamp_signature_png_pages(
+                &input,
+                &target_pages,
+                &sig_bytes,
+                rect_arg(args, 0.6, 0.8, 0.25, 0.08),
+                &output,
+            )
+            .map_err(|e| e.to_string())?;
+            Ok(
+                json!([{ "type": "text", "text": format!("Stamped signature on {} page(s) -> {}", target_pages.len(), output.display()) }]),
+            )
+        }
+        "pdf_cut_signature" => {
+            let image = policy.check_read_path(&get_str("image")?)?;
+            let output = policy.check_write_file(&get_str("output")?)?;
+            let ink = match args.get("ink").and_then(Value::as_str) {
+                Some(hex) => Some(parse_color(hex)?),
+                None => None,
+            };
+            let cut = extract_signature_image(
+                &std::fs::read(&image).map_err(|e| e.to_string())?,
+                &SignatureExtractOptions {
+                    sensitivity: Some(
+                        args.get("sensitivity")
+                            .and_then(Value::as_f64)
+                            .unwrap_or(0.5) as f32,
+                    ),
+                    ink,
+                    ..Default::default()
+                },
+            )
+            .map_err(|e| e.to_string())?;
+            std::fs::write(&output, &cut.png_bytes).map_err(|e| e.to_string())?;
+            Ok(
+                json!([{ "type": "text", "text": format!("Cut out a {} x {} px signature -> {}", cut.width, cut.height, output.display()) }]),
+            )
+        }
+        "pdf_sign_cert" => {
+            let input = policy.check_read_path(&get_str("input")?)?;
+            let id = policy.check_read_path(&get_str("id")?)?;
+            let output = policy.check_write_file(&get_str("output")?)?;
+            let identity = SigningIdentity::from_pkcs12_file(&id, &get_str("password")?)
+                .map_err(|e| e.to_string())?;
+            let options = CertSignOptions {
+                page: args.get("page").and_then(Value::as_u64).unwrap_or(1) as u32,
+                reason: args
+                    .get("reason")
+                    .and_then(Value::as_str)
+                    .map(ToString::to_string),
+                location: args
+                    .get("location")
+                    .and_then(Value::as_str)
+                    .map(ToString::to_string),
+                show_details: true,
+                lock_document: args.get("lock").and_then(Value::as_bool).unwrap_or(false),
+                time: Some(SigningTime::now(0)),
+                ..Default::default()
+            };
+            let name = sign_pdf_with_certificate(&input, &identity, &options, &output)
+                .map_err(|e| e.to_string())?;
+            Ok(
+                json!([{ "type": "text", "text": format!("Signed in field {name} -> {}", output.display()) }]),
+            )
+        }
+        "pdf_signatures" => {
+            let path = policy.check_read_path(&get_str("path")?)?;
+            let sigs = inspect_signatures(&path).map_err(|e| e.to_string())?;
+            Ok(json!([{ "type": "text", "text": to_pretty_json(&sigs)? }]))
+        }
+        "pdf_to_images" => {
+            let input = policy.check_read_path(&get_str("input")?)?;
+            let output_dir = policy.check_write_dir(&get_str("output_dir")?)?;
+            let format = match args.get("format").and_then(Value::as_str).unwrap_or("png") {
+                "jpeg" | "jpg" => ImageExportFormat::Jpeg,
+                _ => ImageExportFormat::Png,
+            };
+            let pages = match args.get("pages").and_then(Value::as_str) {
+                Some(spec) if !spec.trim().is_empty() => {
+                    let meta = inspect_pdf(&input).map_err(|e| e.to_string())?;
+                    Some(parse_page_ranges(spec, meta.page_count).map_err(|e| e.to_string())?)
+                }
+                _ => None,
+            };
+            let written = export_pages_to_images(
+                &input,
+                &output_dir,
+                format,
+                args.get("dpi").and_then(Value::as_f64).unwrap_or(150.0) as f32,
+                pages.as_deref(),
+            )
+            .map_err(|e| e.to_string())?;
+            Ok(
+                json!([{ "type": "text", "text": format!("Exported {} page images to {}", written.len(), output_dir.display()) }]),
+            )
+        }
+        "pdf_protect" => {
+            let input = policy.check_read_path(&get_str("input")?)?;
+            let output = policy.check_write_file(&get_str("output")?)?;
+            let flag = |key: &str| args.get(key).and_then(Value::as_bool).unwrap_or(false);
+            protect_pdf_with_permissions(
+                &input,
+                &get_str("password")?,
+                None,
+                &output,
+                ProtectPermissions {
+                    allow_printing: !flag("no_print"),
+                    allow_high_quality_printing: !flag("no_high_quality_print"),
+                    allow_copying: !flag("no_copy"),
+                    allow_modifying: !flag("no_modify"),
+                    allow_annotations: !flag("no_annotate"),
+                    allow_form_filling: !flag("no_fill_forms"),
+                    allow_document_assembly: !flag("no_assemble"),
+                },
+            )
+            .map_err(|e| e.to_string())?;
+            Ok(
+                json!([{ "type": "text", "text": format!("Encrypted PDF with AES-256 -> {}", output.display()) }]),
+            )
+        }
+        "pdf_unlock" => {
+            let input = policy.check_read_path(&get_str("input")?)?;
+            let output = policy.check_write_file(&get_str("output")?)?;
+            unlock_pdf(&input, &get_str("password")?, &output).map_err(|e| e.to_string())?;
+            Ok(json!([{ "type": "text", "text": format!("Unlocked PDF -> {}", output.display()) }]))
+        }
+        "pdf_watermark" => {
+            let input = policy.check_read_path(&get_str("input")?)?;
+            let output = policy.check_write_file(&get_str("output")?)?;
+            let count = add_watermark(
+                &input,
+                &get_str("text")?,
+                args.get("opacity").and_then(Value::as_f64).unwrap_or(0.22) as f32,
+                args.get("size").and_then(Value::as_f64).unwrap_or(54.0) as f32,
+                &output,
+            )
+            .map_err(|e| e.to_string())?;
+            Ok(
+                json!([{ "type": "text", "text": format!("Watermarked {count} pages -> {}", output.display()) }]),
+            )
+        }
+        "pdf_search" => {
+            let path = policy.check_read_path(&get_str("path")?)?;
+            let hits = search_text(&path, &get_str("query")?).map_err(|e| e.to_string())?;
+            Ok(json!([{ "type": "text", "text": to_pretty_json(&hits)? }]))
+        }
         _ => Err(format!("Unknown tool: {name}")),
     }
 }
@@ -1060,6 +2107,67 @@ mod tests {
         )
         .unwrap_err();
         assert!(ro_err.contains("--read-only"));
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn mcp_new_tools_dispatch_and_read_only_filter() {
+        let base = std::env::temp_dir().join(format!("paperbat-mcp-new-{}", std::process::id()));
+        std::fs::create_dir_all(&base).unwrap();
+        let policy = McpSecurityPolicy::new(vec![], vec![], false, 10).unwrap();
+        let defs = tool_definitions();
+        let names: Vec<&str> = defs
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|t| t.get("name").and_then(Value::as_str))
+            .collect();
+        assert_eq!(names.len(), 44);
+        for expected in [
+            "pdf_word_to_pdf",
+            "pdf_template",
+            "pdf_redact",
+            "pdf_protect",
+            "pdf_search",
+        ] {
+            assert!(names.contains(&expected), "missing {expected}");
+        }
+
+        let template = base.join("invoice-ar.pdf");
+        let out = dispatch_tool(
+            "pdf_template",
+            &json!({ "kind": "invoice", "lang": "ar", "output": template.to_str().unwrap() }),
+            &policy,
+        )
+        .unwrap();
+        assert!(
+            out[0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("Created template")
+        );
+        assert!(template.is_file());
+
+        let moved = base.join("moved.pdf");
+        dispatch_tool(
+            "pdf_move_pages",
+            &json!({ "input": template.to_str().unwrap(), "pages": "1", "to": 1, "output": moved.to_str().unwrap() }),
+            &policy,
+        )
+        .unwrap();
+        assert!(moved.is_file());
+
+        let ro = McpSecurityPolicy::new(vec![], vec![], true, 10).unwrap();
+        assert!(dispatch_tool("pdf_redact", &json!({}), &ro).is_err());
+        assert!(
+            dispatch_tool(
+                "pdf_search",
+                &json!({ "path": template.to_str().unwrap(), "query": "x" }),
+                &ro
+            )
+            .is_ok()
+        );
 
         let _ = std::fs::remove_dir_all(&base);
     }

@@ -2,7 +2,7 @@
 
 <h1 align="center">Paperbat</h1>
 
-<p align="center"><b>Your PDFs, on your machine. Nothing leaves it.</b><br>A free, offline PDF editor, 37-command CLI, and 24-tool MCP server built in pure Rust.</p>
+<p align="center"><b>Your PDFs, on your machine. Nothing leaves it.</b><br>A free, offline PDF editor, 46-command CLI, and 44-tool MCP server built in pure Rust.</p>
 
 <p align="center">
   <a href="https://github.com/TargetZero1/paperbat/releases/latest"><img src="https://img.shields.io/github/v/release/TargetZero1/paperbat?style=for-the-badge&amp;logo=github&amp;label=release&amp;color=e5484d" alt="Latest release"></a>
@@ -59,7 +59,7 @@
 
 ## Why Paperbat
 
-<p align="center"><b>7.23 MB</b> Windows installer · <b>38</b> desktop tools · <b>37</b> CLI commands · <b>24</b> MCP tools · <b>21</b> languages · <b>0</b> telemetry</p>
+<p align="center"><b>7.23 MB</b> Windows installer · <b>38</b> desktop tools · <b>46</b> CLI commands · <b>44</b> MCP tools · <b>21</b> languages · <b>0</b> telemetry</p>
 
 <table>
 <tr>
@@ -70,7 +70,7 @@
 <tr>
 <td width="33%" valign="top"><b>Tiny &amp; fast</b><br><code>#![forbid(unsafe_code)]</code> Tauri 2 + Leptos WASM desktop app with a sliding render window for large PDFs. No Electron, no Node.js, no TypeScript, and no PDFium DLLs.</td>
 <td width="33%" valign="top"><b>21 languages &amp; full RTL</b><br>Arabic, Persian, Kurdish Sorani, and Kurmanji with pure-Rust OpenType <code>GSUB</code> shaping, mirrored RTL layouts, and all 8 built-in templates localized.</td>
-<td width="33%" valign="top"><b>Built for scripts &amp; AI agents</b><br>A 37-command CLI and a 24-tool stdio MCP server sharing the exact same Rust core, with <code>--read-root</code>, <code>--write-root</code>, and <code>--read-only</code> sandboxing.</td>
+<td width="33%" valign="top"><b>Built for scripts &amp; AI agents</b><br>A 46-command CLI and a 44-tool stdio MCP server sharing the exact same Rust core, with <code>--read-root</code>, <code>--write-root</code>, and <code>--read-only</code> sandboxing.</td>
 </tr>
 </table>
 
@@ -185,7 +185,7 @@ The interface runs in **21 languages** (`en`, `fr`, `es`, `de`, `id`, `pt`, `it`
 ## CLI and MCP
 
 <details>
-<summary><b>37 CLI subcommands and PDF encryption permissions</b></summary>
+<summary><b>46 CLI subcommands and PDF encryption permissions</b></summary>
 
 ```sh
 paperbat sample -o demo.pdf --pages 10
@@ -225,6 +225,15 @@ paperbat compare v1.pdf v2.pdf --page 1 --diff-output diff.png
 paperbat bookmarks demo.pdf --json
 paperbat forms demo.pdf --json
 paperbat fill-forms form.pdf --field Name=Alice -o filled.pdf
+paperbat word-to-pdf report.docx -o report.pdf
+paperbat template --kind invoice --lang ar -o invoice.pdf
+paperbat redact demo.pdf --page 1 --rect 0.1,0.1,0.3,0.05 -o redacted.pdf
+paperbat stamp demo.pdf --label APPROVED -o stamped.pdf
+paperbat reverse-pages demo.pdf -o reversed.pdf
+paperbat move-pages demo.pdf --pages 5 --to 1 -o moved.pdf
+paperbat comment demo.pdf --text "Check this" -o commented.pdf
+paperbat highlight demo.pdf --rect 0.1,0.2,0.5,0.03 -o highlighted.pdf
+paperbat add-text demo.pdf --text "Reviewed" -o annotated.pdf
 paperbat mcp
 ```
 
@@ -233,16 +242,18 @@ The `protect` command accepts `--no-print`, `--no-copy`, `--no-modify`, `--no-an
 </details>
 
 <details>
-<summary><b>24 MCP tools and AI agent setup</b></summary>
+<summary><b>44 MCP tools and AI agent setup</b></summary>
 
 The MCP server is opt-in, opens no network ports, and talks only over stdin/stdout while your agent is running.
 
 | Group | Tools |
 | :--- | :--- |
-| Read and inspect | `pdf_inspect` `pdf_extract_text` `pdf_render_page` `pdf_bookmarks` `pdf_summary` `pdf_preflight` `pdf_compare` |
-| Organize and edit | `pdf_merge` `pdf_split` `pdf_split_bookmarks` `pdf_burst` `pdf_compress` `pdf_crop` `pdf_bates` `pdf_insert_blank` `pdf_insert_image` |
+| Read and inspect | `pdf_inspect` `pdf_extract_text` `pdf_render_page` `pdf_bookmarks` `pdf_summary` `pdf_preflight` `pdf_compare` `pdf_signatures` `pdf_search` |
+| Organize and edit | `pdf_merge` `pdf_split` `pdf_split_bookmarks` `pdf_burst` `pdf_compress` `pdf_crop` `pdf_bates` `pdf_insert_blank` `pdf_insert_image` `pdf_insert_file` `pdf_rotate` `pdf_reverse_pages` `pdf_move_pages` |
+| Annotate | `pdf_comment` `pdf_highlight` `pdf_add_text` `pdf_stamp` `pdf_watermark` `pdf_redact` |
+| Sign and secure | `pdf_sign` `pdf_cut_signature` `pdf_sign_cert` `pdf_protect` `pdf_unlock` |
 | Forms, OCR, privacy | `pdf_list_forms` `pdf_fill_forms` `pdf_sanitize` `pdf_ocr` |
-| Create and export | `pdf_from_images` `pdf_export_docx` `pdf_export_md` `pdf_export_html` |
+| Create and export | `pdf_from_images` `pdf_word_to_pdf` `pdf_template` `pdf_export_docx` `pdf_export_md` `pdf_export_html` `pdf_to_images` |
 
 Claude Code:
 
@@ -347,8 +358,8 @@ People open tax returns, contracts, IDs, and medical forms in PDF editors, so Pa
 flowchart LR
     subgraph Surfaces
         UI["Desktop Studio<br/>Tauri 2 + Leptos WASM"]
-        CLI["paperbat CLI<br/>37 subcommands"]
-        MCP["MCP Server<br/>24 stdio tools"]
+        CLI["paperbat CLI<br/>46 subcommands"]
+        MCP["MCP Server<br/>44 stdio tools"]
     end
 
     subgraph Core["crates/pdf-core (forbid unsafe_code)"]
@@ -365,7 +376,7 @@ flowchart LR
 ```text
 paperbat/
 ├── crates/pdf-core/           Shared pure-Rust PDF engine
-├── apps/cli/                  CLI binary and 24-tool stdio MCP server
+├── apps/cli/                  CLI binary and 44-tool stdio MCP server
 ├── apps/desktop/src-ui/       Pure-Rust Leptos WASM UI (21 JSON locales)
 ├── apps/desktop/src-tauri/    Tauri 2 native shell, tray, printing, updater
 ├── packaging/                 Winget, Scoop, Chocolatey, AUR, Flatpak manifests
