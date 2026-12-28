@@ -170,76 +170,6 @@ pub fn all_tools_flat() -> impl Iterator<Item = ToolDef> {
 
 pub const ALL_TOOLS_CATEGORIES: &[ToolCategory] = &[
     ToolCategory {
-        id: "edit",
-        title: "Edit & Annotate",
-        tools: &[
-            ToolDef {
-                id: "edit",
-                label: "Edit PDF",
-                description: "Edit existing text and images in-place directly on the page.",
-                color: "#38bdf8",
-                keywords: &["edit", "text", "image", "in-place", "replace", "modify"],
-                icon: IC_EDIT,
-            },
-            ToolDef {
-                id: "add_text",
-                label: "Add Text Box",
-                description: "Insert crisp custom text blocks anywhere on any page.",
-                color: "#60a5fa",
-                keywords: &["type", "text", "box", "label", "write"],
-                icon: IC_TYPE,
-            },
-            ToolDef {
-                id: "comment",
-                label: "Sticky Note Comment",
-                description: "Pin review comments and feedback notes to exact coordinates.",
-                color: "#f59e0b",
-                keywords: &["note", "sticky", "comment", "review", "annotation"],
-                icon: IC_COMMENT,
-            },
-            ToolDef {
-                id: "highlight",
-                label: "Highlight",
-                description: "Draw translucent marker highlights over important passages.",
-                color: "#eab308",
-                keywords: &["highlight", "marker", "yellow", "annotate"],
-                icon: IC_HIGHLIGHT,
-            },
-            ToolDef {
-                id: "draw",
-                label: "Freehand Ink Draw",
-                description: "Sketch smooth vector ink annotations with custom colors.",
-                color: "#fb7185",
-                keywords: &["draw", "ink", "pen", "freehand", "sketch"],
-                icon: IC_PEN,
-            },
-            ToolDef {
-                id: "stamp",
-                label: "Add Stamp",
-                description: "Place APPROVED, CONFIDENTIAL, DRAFT, or PAID visual stamps.",
-                color: "#ef4444",
-                keywords: &["stamp", "approved", "confidential", "draft", "paid"],
-                icon: IC_STAMP,
-            },
-            ToolDef {
-                id: "watermark",
-                label: "Add Watermark",
-                description: "Apply tiled or centered diagonal text watermarks across pages.",
-                color: "#22d3ee",
-                keywords: &["watermark", "branding", "diagonal", "opacity"],
-                icon: IC_DROPLET,
-            },
-            ToolDef {
-                id: "insert_image",
-                label: "Insert Image",
-                description: "Embed PNG or JPEG graphics and logos onto any PDF page.",
-                color: "#a78bfa",
-                keywords: &["image", "photo", "logo", "picture", "png", "jpeg"],
-                icon: IC_IMAGE,
-            },
-        ],
-    },
-    ToolCategory {
         id: "create",
         title: "Create",
         tools: &[
@@ -335,6 +265,14 @@ pub const ALL_TOOLS_CATEGORIES: &[ToolCategory] = &[
                 icon: IC_GLOBE,
             },
             ToolDef {
+                id: "text",
+                label: "Extract All Text",
+                description: "Pull clean plain text from every page for copying or analysis.",
+                color: "#60a5fa",
+                keywords: &["extract", "text", "plain", "copy", "ocr"],
+                icon: IC_LIST,
+            },
+            ToolDef {
                 id: "export_images",
                 label: "Export to PNG / JPEG",
                 description: "Render every PDF page as crisp high-DPI PNG or JPEG images.",
@@ -345,17 +283,87 @@ pub const ALL_TOOLS_CATEGORIES: &[ToolCategory] = &[
         ],
     },
     ToolCategory {
-        id: "organize",
-        title: "Organize & Assemble",
+        id: "edit",
+        title: "Edit & Annotate",
         tools: &[
             ToolDef {
-                id: "combine",
-                label: "Combine Files (Merge)",
-                description: "Merge two or more PDFs into one unified document.",
-                color: "#fb7185",
-                keywords: &["merge", "combine", "join", "bind", "append"],
-                icon: IC_LAYERS,
+                id: "edit",
+                label: "Edit PDF",
+                description: "Edit existing text and images in-place directly on the page.",
+                color: "#38bdf8",
+                keywords: &["edit", "text", "image", "in-place", "replace", "modify"],
+                icon: IC_EDIT,
             },
+            ToolDef {
+                id: "add_text",
+                label: "Add Text Box",
+                description: "Insert crisp custom text blocks anywhere on any page.",
+                color: "#60a5fa",
+                keywords: &["type", "text", "box", "label", "write"],
+                icon: IC_TYPE,
+            },
+            ToolDef {
+                id: "insert_image",
+                label: "Insert Image",
+                description: "Embed PNG or JPEG graphics and logos onto any PDF page.",
+                color: "#a78bfa",
+                keywords: &["image", "photo", "logo", "picture", "png", "jpeg"],
+                icon: IC_IMAGE,
+            },
+            ToolDef {
+                id: "forms",
+                label: "Fill PDF Forms",
+                description: "Inspect and fill interactive AcroForm fields and checkboxes.",
+                color: "#3b82f6",
+                keywords: &["form", "acroform", "fields", "fill", "checkbox"],
+                icon: IC_CLIPBOARD,
+            },
+            ToolDef {
+                id: "comment",
+                label: "Sticky Note Comment",
+                description: "Pin review comments and feedback notes to exact coordinates.",
+                color: "#f59e0b",
+                keywords: &["note", "sticky", "comment", "review", "annotation"],
+                icon: IC_COMMENT,
+            },
+            ToolDef {
+                id: "highlight",
+                label: "Highlight",
+                description: "Draw translucent marker highlights over important passages.",
+                color: "#eab308",
+                keywords: &["highlight", "marker", "yellow", "annotate"],
+                icon: IC_HIGHLIGHT,
+            },
+            ToolDef {
+                id: "draw",
+                label: "Freehand Ink Draw",
+                description: "Sketch smooth vector ink annotations with custom colors.",
+                color: "#fb7185",
+                keywords: &["draw", "ink", "pen", "freehand", "sketch"],
+                icon: IC_PEN,
+            },
+            ToolDef {
+                id: "stamp",
+                label: "Add Stamp",
+                description: "Place APPROVED, CONFIDENTIAL, DRAFT, or PAID visual stamps.",
+                color: "#ef4444",
+                keywords: &["stamp", "approved", "confidential", "draft", "paid"],
+                icon: IC_STAMP,
+            },
+            ToolDef {
+                id: "watermark",
+                label: "Add Watermark",
+                description: "Apply tiled or centered diagonal text watermarks across pages.",
+                color: "#22d3ee",
+                keywords: &["watermark", "branding", "diagonal", "opacity"],
+                icon: IC_DROPLET,
+            },
+        ],
+    },
+    ToolCategory {
+        id: "organize",
+        title: "Organize Pages",
+        tools: &[
             ToolDef {
                 id: "organize",
                 label: "Organize Pages Grid",
@@ -365,36 +373,12 @@ pub const ALL_TOOLS_CATEGORIES: &[ToolCategory] = &[
                 icon: IC_GRID,
             },
             ToolDef {
-                id: "split",
-                label: "Split / Extract Pages",
-                description: "Pull specific page ranges out into a new standalone PDF.",
-                color: "#0ea5e9",
-                keywords: &["split", "extract", "range", "separate"],
-                icon: IC_SCISSORS,
-            },
-            ToolDef {
-                id: "burst",
-                label: "Burst Into Chunks",
-                description: "Automatically split a large PDF into equal multi-page chunks.",
-                color: "#14b8a6",
-                keywords: &["burst", "chunk", "batch", "divide"],
-                icon: IC_COPY,
-            },
-            ToolDef {
-                id: "compress",
-                label: "Compress PDF",
-                description: "Reduce file size with fast, lossless, or balanced compression.",
-                color: "#f97316",
-                keywords: &["compress", "shrink", "optimize", "size", "reduce"],
-                icon: IC_COMPRESS,
-            },
-            ToolDef {
-                id: "crop",
-                label: "Crop Pages",
-                description: "Trim excess whitespace and adjust page margins cleanly.",
-                color: "#84cc16",
-                keywords: &["crop", "trim", "margin", "resize"],
-                icon: IC_CROP,
+                id: "combine",
+                label: "Combine Files (Merge)",
+                description: "Merge two or more PDFs into one unified document.",
+                color: "#fb7185",
+                keywords: &["merge", "combine", "join", "bind", "append"],
+                icon: IC_LAYERS,
             },
             ToolDef {
                 id: "insert_blank",
@@ -419,6 +403,38 @@ pub const ALL_TOOLS_CATEGORIES: &[ToolCategory] = &[
                     "add pages",
                 ],
                 icon: IC_FILE_PLUS,
+            },
+            ToolDef {
+                id: "split",
+                label: "Split / Extract Pages",
+                description: "Pull specific page ranges out into a new standalone PDF.",
+                color: "#0ea5e9",
+                keywords: &["split", "extract", "range", "separate"],
+                icon: IC_SCISSORS,
+            },
+            ToolDef {
+                id: "burst",
+                label: "Burst Into Chunks",
+                description: "Automatically split a large PDF into equal multi-page chunks.",
+                color: "#14b8a6",
+                keywords: &["burst", "chunk", "batch", "divide"],
+                icon: IC_COPY,
+            },
+            ToolDef {
+                id: "crop",
+                label: "Crop Pages",
+                description: "Trim excess whitespace and adjust page margins cleanly.",
+                color: "#84cc16",
+                keywords: &["crop", "trim", "margin", "resize"],
+                icon: IC_CROP,
+            },
+            ToolDef {
+                id: "compress",
+                label: "Compress PDF",
+                description: "Reduce file size with fast, lossless, or balanced compression.",
+                color: "#f97316",
+                keywords: &["compress", "shrink", "optimize", "size", "reduce"],
+                icon: IC_COMPRESS,
             },
             ToolDef {
                 id: "bates",
@@ -467,14 +483,6 @@ pub const ALL_TOOLS_CATEGORIES: &[ToolCategory] = &[
                 icon: IC_SHIELD,
             },
             ToolDef {
-                id: "forms",
-                label: "Fill PDF Forms",
-                description: "Inspect and fill interactive AcroForm fields and checkboxes.",
-                color: "#3b82f6",
-                keywords: &["form", "acroform", "fields", "fill", "checkbox"],
-                icon: IC_CLIPBOARD,
-            },
-            ToolDef {
                 id: "protect",
                 label: "Protect PDF (AES-256)",
                 description: "Encrypt your PDF with AES-256 password protection.",
@@ -510,7 +518,7 @@ pub const ALL_TOOLS_CATEGORIES: &[ToolCategory] = &[
     },
     ToolCategory {
         id: "review",
-        title: "Review & Inspect",
+        title: "Review",
         tools: &[
             ToolDef {
                 id: "compare",
@@ -536,20 +544,20 @@ pub const ALL_TOOLS_CATEGORIES: &[ToolCategory] = &[
                 keywords: &["bookmarks", "outline", "toc", "chapters", "navigation"],
                 icon: IC_BOOKMARK,
             },
-            ToolDef {
-                id: "text",
-                label: "Extract All Text",
-                description: "Pull clean plain text from every page for copying or analysis.",
-                color: "#60a5fa",
-                keywords: &["extract", "text", "plain", "copy", "ocr"],
-                icon: IC_LIST,
-            },
         ],
     },
     ToolCategory {
-        id: "ai_offline",
-        title: "Inspect & Multi-File",
+        id: "ai_spaces",
+        title: "AI & Spaces",
         tools: &[
+            ToolDef {
+                id: "summary",
+                label: "Document Summary",
+                description: "Extract key sentences, word counts, and reading time.",
+                color: "#a855f7",
+                keywords: &["summary", "ai", "offline", "key points", "tldr", "insights"],
+                icon: IC_SPARKLES,
+            },
             ToolDef {
                 id: "spaces",
                 label: "PDF Spaces",
@@ -564,14 +572,80 @@ pub const ALL_TOOLS_CATEGORIES: &[ToolCategory] = &[
                 ],
                 icon: IC_LAYERS,
             },
-            ToolDef {
-                id: "summary",
-                label: "Document Summary",
-                description: "Extract key sentences, word counts, and reading time.",
-                color: "#a855f7",
-                keywords: &["summary", "ai", "offline", "key points", "tldr", "insights"],
-                icon: IC_SPARKLES,
-            },
         ],
     },
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashSet;
+
+    fn category(id: &str) -> &'static ToolCategory {
+        ALL_TOOLS_CATEGORIES
+            .iter()
+            .find(|cat| cat.id == id)
+            .expect("category exists")
+    }
+
+    fn tool_ids(id: &str) -> Vec<&'static str> {
+        category(id).tools.iter().map(|tool| tool.id).collect()
+    }
+
+    #[test]
+    fn categories_follow_the_approved_direction_order() {
+        let ids: Vec<&str> = ALL_TOOLS_CATEGORIES.iter().map(|cat| cat.id).collect();
+        assert_eq!(
+            ids,
+            [
+                "create",
+                "export",
+                "edit",
+                "organize",
+                "sign_secure",
+                "review",
+                "ai_spaces"
+            ]
+        );
+        let titles: Vec<&str> = ALL_TOOLS_CATEGORIES.iter().map(|cat| cat.title).collect();
+        assert_eq!(
+            titles,
+            [
+                "Create",
+                "Export",
+                "Edit & Annotate",
+                "Organize Pages",
+                "Sign & Secure",
+                "Review",
+                "AI & Spaces"
+            ]
+        );
+    }
+
+    #[test]
+    fn every_tool_appears_exactly_once_and_stays_findable() {
+        let mut seen = HashSet::new();
+        for tool in all_tools_flat() {
+            assert!(seen.insert(tool.id), "duplicate tool id {}", tool.id);
+            assert_eq!(find_tool(tool.id).map(|found| found.id), Some(tool.id));
+        }
+        assert_eq!(seen.len(), 39);
+        assert_eq!(tool_count(), 39);
+        for pinned in DEFAULT_PINNED_TOOLS {
+            assert!(find_tool(pinned).is_some(), "pinned tool {pinned} missing");
+        }
+    }
+
+    #[test]
+    fn moved_tools_live_in_their_new_categories() {
+        assert!(tool_ids("export").contains(&"text"));
+        assert!(!tool_ids("review").contains(&"text"));
+        assert!(tool_ids("edit").contains(&"forms"));
+        assert!(!tool_ids("sign_secure").contains(&"forms"));
+        assert!(tool_ids("create").contains(&"ocr"));
+        assert!(tool_ids("edit").contains(&"insert_image"));
+        assert!(tool_ids("organize").contains(&"insert_blank"));
+        assert!(tool_ids("organize").contains(&"insert_from_file"));
+        assert_eq!(tool_ids("ai_spaces"), ["summary", "spaces"]);
+    }
+}
