@@ -1,10 +1,10 @@
 use lopdf::{Document, Object, Stream, dictionary};
 use pdf_core::{
-    AddTextOptions, HeaderFooterConfig, NormalizedRect, PdfError, RgbColor,
-    add_header_footer_bates, add_stamp, add_text_annotation_rich, add_watermark,
-    create_sample_pdf, docx_to_pdf, export_to_docx, export_to_html, export_to_markdown,
+    AddTextOptions, HeaderFooterConfig, NormalizedRect, PdfError, RgbColor, TextEditStyle,
+    add_header_footer_bates, add_stamp, add_text_annotation_rich, add_watermark, create_sample_pdf,
+    docx_to_pdf, edit_text_block_styled, export_to_docx, export_to_html, export_to_markdown,
     extract_text, fill_form_fields, find_and_replace_text, inspect_page_elements, inspect_pdf,
-    search_text, update_metadata,
+    render_page_png, search_text, update_metadata,
 };
 use std::collections::HashMap;
 use std::io::{Read, Write};
@@ -201,6 +201,82 @@ fn persian_add_text_copy_search_replace_and_exports_roundtrip() {
     assert!(xml.contains("<w:bidi/>"), "expected <w:bidi/> in docx");
     assert!(xml.contains("<w:rtl/>"), "expected <w:rtl/> in docx");
     assert!(xml.contains("گزارش") && xml.contains("پژواک"));
+}
+
+#[test]
+fn persian_in_place_edit_shapes_rtl_instead_of_reusing_the_original_font() {
+    let src = temp_path("edit_src.pdf");
+    let seeded = temp_path("edit_seeded.pdf");
+    let edited = temp_path("edit_edited.pdf");
+    create_sample_pdf(&src, 1).expect("sample pdf");
+
+    let phrase = "چطوری ۱۴۰۵";
+    let res = add_text_annotation_rich(
+        &src,
+        1,
+        phrase,
+        0.95,
+        0.25,
+        32.0,
+        "sans",
+        true,
+        false,
+        false,
+        false,
+        RgbColor::default(),
+        &AddTextOptions::default(),
+        &seeded,
+    );
+    if let Err(ref e) = res
+        && is_missing_font_err(e)
+    {
+        return;
+    }
+    res.expect("seed Persian text");
+
+    let blocks = inspect_page_elements(&seeded, 1)
+        .expect("inspect seeded page")
+        .text_blocks;
+    let block = blocks
+        .iter()
+        .find(|b| b.text.contains("چطوری"))
+        .expect("Persian text block");
+    edit_text_block_styled(
+        &seeded,
+        1,
+        block.op_index,
+        phrase,
+        &TextEditStyle::default(),
+        &edited,
+    )
+    .expect("edit Persian block with original font selected");
+
+    let before = render_page_png(&seeded, 1, 2.0).expect("render seeded PDF");
+    let after = render_page_png(&edited, 1, 2.0).expect("render edited PDF");
+    let before_img =
+        image::load_from_memory_with_format(&before.png_bytes, image::ImageFormat::Png)
+            .expect("decode seeded render")
+            .to_rgba8();
+    let after_img = image::load_from_memory_with_format(&after.png_bytes, image::ImageFormat::Png)
+        .expect("decode edited render")
+        .to_rgba8();
+    assert_eq!(before_img.dimensions(), after_img.dimensions());
+    let changed_pixels = before_img
+        .pixels()
+        .zip(after_img.pixels())
+        .filter(|(a, b)| a.0.iter().zip(b.0.iter()).any(|(x, y)| x.abs_diff(*y) > 32))
+        .count();
+    assert!(
+        changed_pixels <= 1000,
+        "editing a Persian block with the same text must keep the RTL glyph order and layout \
+         ({changed_pixels} pixels changed)"
+    );
+
+    let extracted = extract_text(&edited, None).expect("extract edited text");
+    assert!(
+        extracted.contains("چطوری") && extracted.contains("۱۴۰۵"),
+        "expected logical Persian after in-place edit, got: {extracted:?}"
+    );
 }
 
 #[test]

@@ -1301,7 +1301,7 @@ fn fill_form_fields_generates_sized_appearance_stream() {
 }
 
 #[test]
-fn arabic_text_edits_keep_the_original_font_encoding_and_arabic_indic_digits() {
+fn arabic_text_edits_use_shaping_fallback_and_preserve_arabic_indic_digits() {
     let src = temp_path("arabic_orig_src.pdf");
     let out_edit = temp_path("arabic_orig_edit.pdf");
     let out_rep = temp_path("arabic_orig_rep.pdf");
@@ -1421,15 +1421,15 @@ end
         &TextEditStyle::default(),
         &out_edit,
     )
-    .expect("edit arabic block with original font");
+    .expect("edit arabic block with original font selected");
 
     let edited_doc = Document::load(&out_edit).expect("load edited arabic");
     let pid = *edited_doc.get_pages().get(&1).expect("page 1");
     let fonts = edited_doc.get_page_fonts(pid).expect("page fonts");
-    assert!(fonts.contains_key(b"FAr".as_slice()));
     assert!(
-        !fonts.keys().any(|k| k.starts_with(b"PBUniFallback")),
-        "should reuse original FAr font when glyphs exist in ToUnicode"
+        fonts.keys().any(|k| k.starts_with(b"PBUniFallback")),
+        "RTL edit must embed the shaping fallback instead of drawing logical-order glyphs \
+         through the original font"
     );
     let extracted =
         pdf_core::extract_text(&out_edit, Some(&[1][..])).expect("extract edited arabic");
@@ -1444,8 +1444,10 @@ end
     let rep_doc = Document::load(&out_rep).expect("load replaced arabic");
     let rpid = *rep_doc.get_pages().get(&1).expect("page 1");
     let rfonts = rep_doc.get_page_fonts(rpid).expect("rep fonts");
-    assert!(rfonts.contains_key(b"FAr".as_slice()));
-    assert!(!rfonts.keys().any(|k| k.starts_with(b"PBUniFallback")));
+    assert!(
+        rfonts.keys().any(|k| k.starts_with(b"PBUniFallback")),
+        "RTL replacement must embed the shaping fallback instead of reusing the original font"
+    );
     let rep_text =
         pdf_core::extract_text(&out_rep, Some(&[1][..])).expect("extract replaced arabic");
     assert!(

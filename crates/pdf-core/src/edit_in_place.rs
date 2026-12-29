@@ -1819,7 +1819,9 @@ fn encode_pdf_font_lines(
     font_key: &str,
     text: &str,
 ) -> Option<(Vec<Vec<u8>>, bool)> {
-    if font_key.is_empty() {
+    if font_key.is_empty() || crate::rtl::has_rtl_chars(text) {
+        // A single Tj through the original font cannot shape or reorder RTL text;
+        // let callers use the Unicode shaping fallback instead.
         return None;
     }
     let fonts_map = doc.get_page_fonts(page_id).ok()?;
@@ -2902,7 +2904,11 @@ pub fn find_and_replace_text(
                     py: lb.y_baseline,
                     anchor_x1: lb.x1,
                     page_bounds_x: (vb[0], vb[2]),
-                    align: "left",
+                    align: if crate::rtl::is_rtl_dominant(&updated) {
+                        "right"
+                    } else {
+                        "left"
+                    },
                     angle_deg: lb.angle_deg,
                     color: lb.color,
                     highlight_color: None,
