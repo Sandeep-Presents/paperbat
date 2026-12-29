@@ -4362,7 +4362,10 @@ kbd,
     display: block !important;
     box-sizing: border-box !important;
     width: 100% !important;
-    height: auto !important;
+    /* Exactly one printed page per image: height auto let tall pages
+       overflow onto a second sheet (295 pages became 500+). */
+    height: 100vh !important;
+    object-fit: contain !important;
     padding: var(--print-margin, 0mm) !important;
     margin: 0 !important;
     filter: var(--print-filter, none) !important;

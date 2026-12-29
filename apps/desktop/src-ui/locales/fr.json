@@ -1014,5 +1014,9 @@
   "settings.word_external_engine_hint": "Désactivé par défaut. Activé, l'outil Word vers PDF utilise votre LibreOffice ou Microsoft Word installé et indique quel moteur a fonctionné. Sinon, le convertisseur intégré est utilisé.",
   "status.created_word_pdf_external": "PDF de {pages} pages créé depuis le document Word avec {engine}",
   "status.word_engine_fallback": " (moteur intégré utilisé : {reason})",
-  "status.current": "{name} ({pages} pages · {size})"
+  "status.current": "{name} ({pages} pages · {size})",
+  "print.sides": "Recto verso",
+  "print.sides_one": "Recto seul",
+  "print.sides_two_long": "Recto verso (bord long)",
+  "print.sides_two_short": "Recto verso (bord court)"
 }

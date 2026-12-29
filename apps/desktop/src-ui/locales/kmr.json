@@ -1014,5 +1014,9 @@
   "settings.word_external_engine_hint": "Bi xwerû girtî ye. Dema vekirî be, amûra Word bo PDF LibreOffice an Microsoft Word a sazkirî bi kar tîne û dibêje kîjan motor xebitî. Wekî din veguherînerê hundirîn tê bikaranîn.",
   "status.created_word_pdf_external": "PDF ya {pages} rûpelî ji belgeya Word bi {engine} hate çêkirin",
   "status.word_engine_fallback": " (motora hundirîn hate bikaranîn: {reason})",
-  "status.current": "{name} ({pages} rûpel · {size})"
+  "status.current": "{name} ({pages} rûpel · {size})",
+  "print.sides": "Aliyan",
+  "print.sides_one": "Yek alî",
+  "print.sides_two_long": "Du alî (qiraxa dirêj)",
+  "print.sides_two_short": "Du alî (qiraxa kurt)"
 }

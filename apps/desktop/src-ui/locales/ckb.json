@@ -1014,5 +1014,9 @@
   "settings.word_external_engine_hint": "بە شێوەی بنەڕەتی کوژاوەتەوە. کاتێک هەڵبکرێت، ئامرازی Word بۆ PDF LibreOffice یان Microsoft Wordی دامەزراو بەکاردەهێنێت و پێت دەڵێت کام بزوێنەر کاری کرد. ئەگەر نا گۆڕەری ناوخۆیی بەکاردێت.",
   "status.created_word_pdf_external": "PDFی {pages} لاپەڕە لە بەڵگەنامەی Word بە {engine} دروستکرا",
   "status.word_engine_fallback": " (بزوێنەری ناوخۆیی بەکارهات: {reason})",
-  "status.current": "{name} ({pages} پەڕە · {size})"
+  "status.current": "{name} ({pages} پەڕە · {size})",
+  "print.sides": "دوو ڕوو",
+  "print.sides_one": "یەک ڕوو",
+  "print.sides_two_long": "دوو ڕوو (لێواری درێژ)",
+  "print.sides_two_short": "دوو ڕوو (لێواری کورت)"
 }

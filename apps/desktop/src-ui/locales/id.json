@@ -1014,5 +1014,9 @@
   "settings.word_external_engine_hint": "Mati secara default. Saat aktif, alat Word ke PDF memakai LibreOffice atau Microsoft Word terpasang dan memberi tahu mesin mana yang berjalan. Jika tidak, konverter bawaan digunakan.",
   "status.created_word_pdf_external": "PDF {pages} halaman dibuat dari dokumen Word dengan {engine}",
   "status.word_engine_fallback": " (mesin bawaan digunakan: {reason})",
-  "status.current": "{name} ({pages} halaman · {size})"
+  "status.current": "{name} ({pages} halaman · {size})",
+  "print.sides": "Sisi",
+  "print.sides_one": "Satu sisi",
+  "print.sides_two_long": "Dua sisi (tepi panjang)",
+  "print.sides_two_short": "Dua sisi (tepi pendek)"
 }

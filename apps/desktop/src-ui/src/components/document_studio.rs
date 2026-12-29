@@ -1082,6 +1082,7 @@ pub fn DocumentStudio(
     let (print_margin_mm, set_print_margin_mm) =
         signal::<u32>(init_home_prefs.default_print_margin_mm);
     let (print_grayscale, set_print_grayscale) = signal(false);
+    let (print_duplex, set_print_duplex) = signal("simplex".to_string());
     let (print_page_subset, set_print_page_subset) = signal("all".to_string());
     let (print_reverse_order, set_print_reverse_order) = signal(false);
     let (print_preview_idx, set_print_preview_idx) = signal::<usize>(0);
@@ -9079,6 +9080,20 @@ pub fn DocumentStudio(
                                     <option value="gray">{move || i18n.t("print.color_gray", "Grayscale")}</option>
                                 </select>
 
+                                <label class="print-form-label" for="print-sides-select">
+                                    {move || i18n.t("print.sides", "Sides")}
+                                </label>
+                                <select
+                                    id="print-sides-select"
+                                    class="select"
+                                    prop:value=move || print_duplex.get()
+                                    on:change=move |ev| set_print_duplex.set(event_target_value(&ev))
+                                >
+                                    <option value="simplex">{move || i18n.t("print.sides_one", "One-sided")}</option>
+                                    <option value="long">{move || i18n.t("print.sides_two_long", "Two-sided (long edge)")}</option>
+                                    <option value="short">{move || i18n.t("print.sides_two_short", "Two-sided (short edge)")}</option>
+                                </select>
+
                                 <label class="print-form-label" for="print-dpi-select">
                                     {move || i18n.t("print.quality", "Quality")}
                                 </label>
@@ -9217,6 +9232,7 @@ pub fn DocumentStudio(
                                             scale_percent: Some(print_scale_percent.get_untracked()),
                                             margin_mm: Some(print_margin_mm.get_untracked() as f32),
                                             grayscale: print_grayscale.get_untracked(),
+                                            duplex: print_duplex.get_untracked(),
                                             page_subset: Some(if is_view {
                                                 "all".to_string()
                                             } else {

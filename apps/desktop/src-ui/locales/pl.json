@@ -1014,5 +1014,9 @@
   "settings.word_external_engine_hint": "Domyślnie wyłączone. Po włączeniu narzędzie Word do PDF używa zainstalowanego LibreOffice lub Microsoft Word i informuje, który silnik działał. W przeciwnym razie używany jest wbudowany konwerter.",
   "status.created_word_pdf_external": "Utworzono {pages}-stronicowy PDF z dokumentu Word przy użyciu {engine}",
   "status.word_engine_fallback": " (użyto wbudowanego silnika: {reason})",
-  "status.current": "{name} ({pages} str. · {size})"
+  "status.current": "{name} ({pages} str. · {size})",
+  "print.sides": "Strony",
+  "print.sides_one": "Jednostronnie",
+  "print.sides_two_long": "Dwustronnie (dłuższa krawędź)",
+  "print.sides_two_short": "Dwustronnie (krótsza krawędź)"
 }

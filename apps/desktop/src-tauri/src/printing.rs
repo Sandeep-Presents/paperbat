@@ -35,6 +35,8 @@ pub struct PrintJobOptions {
     #[serde(default)]
     pub grayscale: bool,
     #[serde(default)]
+    pub duplex: String,
+    #[serde(default)]
     pub page_subset: Option<String>,
     #[serde(default)]
     pub reverse_order: bool,
@@ -56,6 +58,7 @@ struct WindowsPrintJobManifest {
     scale_percent: u32,
     margin_mm: f32,
     grayscale: bool,
+    duplex: String,
     dpi: u32,
     files: Vec<String>,
 }
@@ -83,6 +86,20 @@ try {
     if ($copies -lt 1) { $copies = 1 }
     if ($copies -gt 99) { $copies = 99 }
     $doc.PrinterSettings.Copies = [int16]$copies
+    $duplex = ([string]$job.duplex).ToLowerInvariant()
+    if ($duplex -eq 'long' -or $duplex -eq 'short') {
+        if (-not $doc.PrinterSettings.CanDuplex) {
+            throw "Selected printer does not support two-sided printing."
+        }
+        # .NET: Vertical flips around the vertical axis (long edge in
+        # portrait, book-style); Horizontal flips around the horizontal
+        # axis (short edge, calendar-style).
+        if ($duplex -eq 'long') {
+            $doc.PrinterSettings.Duplex = [System.Drawing.Printing.Duplex]::Vertical
+        } else {
+            $doc.PrinterSettings.Duplex = [System.Drawing.Printing.Duplex]::Horizontal
+        }
+    }
     $doc.PrintController = New-Object System.Drawing.Printing.StandardPrintController
     $doc.DefaultPageSettings.Margins = New-Object System.Drawing.Printing.Margins(0, 0, 0, 0)
     $doc.OriginAtMargins = $false
@@ -308,6 +325,15 @@ pub async fn cmd_print_pdf(opts: PrintJobOptions) -> Result<u32, String> {
         .map_err(|e| e.to_string())?
 }
 
+/// Normalizes the duplex option to simplex | long | short.
+pub(crate) fn normalize_duplex(raw: &str) -> &'static str {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "long" | "two-sided-long-edge" => "long",
+        "short" | "two-sided-short-edge" => "short",
+        _ => "simplex",
+    }
+}
+
 pub(crate) fn resolve_print_pages(
     total_pages: u32,
     pages_spec: Option<&str>,
@@ -370,6 +396,7 @@ fn print_pdf_blocking(opts: PrintJobOptions) -> Result<u32, String> {
     let scale_percent = opts.scale_percent.unwrap_or(100).clamp(25, 200);
     let margin_mm = opts.margin_mm.unwrap_or(0.0).clamp(0.0, 30.0);
     let grayscale = opts.grayscale;
+    let duplex = normalize_duplex(&opts.duplex);
     let doc_name = pdf_path
         .file_stem()
         .map(|s| s.to_string_lossy().to_string())
@@ -428,6 +455,7 @@ fn print_pdf_blocking(opts: PrintJobOptions) -> Result<u32, String> {
                 scale_percent,
                 margin_mm,
                 grayscale,
+                duplex: duplex.to_string(),
                 dpi,
                 files,
             };
@@ -532,6 +560,15 @@ fn print_pdf_blocking(opts: PrintJobOptions) -> Result<u32, String> {
         if grayscale {
             cmd.args(["-o", "ColorModel=Gray"]);
         }
+        match duplex {
+            "long" => {
+                cmd.args(["-o", "sides=two-sided-long-edge"]);
+            }
+            "short" => {
+                cmd.args(["-o", "sides=two-sided-short-edge"]);
+            }
+            _ => {}
+        }
         if orientation == "landscape" {
             cmd.args(["-o", "landscape"]);
         } else if orientation == "portrait" {
@@ -571,6 +608,7 @@ fn print_pdf_blocking(opts: PrintJobOptions) -> Result<u32, String> {
             scale_percent,
             margin_mm,
             grayscale,
+            duplex,
             doc_name,
             printer,
         );
@@ -580,7 +618,7 @@ fn print_pdf_blocking(opts: PrintJobOptions) -> Result<u32, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::resolve_print_pages;
+    use super::{normalize_duplex, resolve_print_pages};
 
     #[test]
     fn resolve_print_pages_handles_subset_and_reverse() {
@@ -602,5 +640,14 @@ mod tests {
         );
         assert!(resolve_print_pages(1, None, Some("even"), false).is_err());
         assert!(resolve_print_pages(0, None, None, false).is_err());
+    }
+
+    #[test]
+    fn normalize_duplex_maps_known_values() {
+        assert_eq!(normalize_duplex("long"), "long");
+        assert_eq!(normalize_duplex(" SHORT "), "short");
+        assert_eq!(normalize_duplex("two-sided-long-edge"), "long");
+        assert_eq!(normalize_duplex(""), "simplex");
+        assert_eq!(normalize_duplex("bogus"), "simplex");
     }
 }

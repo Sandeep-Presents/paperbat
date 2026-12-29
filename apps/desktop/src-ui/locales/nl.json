@@ -1014,5 +1014,9 @@
   "settings.word_external_engine_hint": "Standaard uit. Aan gebruikt het Word-naar-PDF-hulpmiddel uw geïnstalleerde LibreOffice of Microsoft Word en zegt welke engine draaide. Anders wordt de ingebouwde converter gebruikt.",
   "status.created_word_pdf_external": "PDF van {pages} pagina's gemaakt uit Word-document met {engine}",
   "status.word_engine_fallback": " (ingebouwde engine gebruikt: {reason})",
-  "status.current": "{name} ({pages} pagina's · {size})"
+  "status.current": "{name} ({pages} pagina's · {size})",
+  "print.sides": "Zijden",
+  "print.sides_one": "Enkelzijdig",
+  "print.sides_two_long": "Dubbelzijdig (lange rand)",
+  "print.sides_two_short": "Dubbelzijdig (korte rand)"
 }

@@ -108,6 +108,7 @@ pub struct PrintJobOptions {
     pub scale_percent: Option<u32>,
     pub margin_mm: Option<f32>,
     pub grayscale: bool,
+    pub duplex: String,
     pub page_subset: Option<String>,
     pub reverse_order: bool,
     pub crop_rect: Option<NormalizedRect>,

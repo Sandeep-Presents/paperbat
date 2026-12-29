@@ -1014,5 +1014,9 @@
   "settings.word_external_engine_hint": "Varsayılan olarak kapalı. Açıkken Word-PDF aracı yüklü LibreOffice veya Microsoft Word'ünüzü kullanır ve hangi motorun çalıştığını söyler. Aksi halde yerleşik dönüştürücü kullanılır.",
   "status.created_word_pdf_external": "Word belgesinden {engine} ile {pages} sayfalık PDF oluşturuldu",
   "status.word_engine_fallback": " (yerleşik motor kullanıldı: {reason})",
-  "status.current": "{name} ({pages} sayfa · {size})"
+  "status.current": "{name} ({pages} sayfa · {size})",
+  "print.sides": "Yüzler",
+  "print.sides_one": "Tek yüz",
+  "print.sides_two_long": "Çift yüz (uzun kenar)",
+  "print.sides_two_short": "Çift yüz (kısa kenar)"
 }

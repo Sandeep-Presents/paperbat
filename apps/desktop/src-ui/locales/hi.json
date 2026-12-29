@@ -1014,5 +1014,9 @@
   "settings.word_external_engine_hint": "डिफ़ॉल्ट रूप से बंद। चालू होने पर Word से PDF उपकरण आपके स्थापित LibreOffice या Microsoft Word का उपयोग करता है और बताता है कि कौन सा इंजन चला। अन्यथा अंतर्निहित कनवर्टर उपयोग होता है।",
   "status.created_word_pdf_external": "Word दस्तावेज़ से {engine} द्वारा {pages}-पृष्ठ PDF बनाया गया",
   "status.word_engine_fallback": " (अंतर्निहित इंजन उपयोग हुआ: {reason})",
-  "status.current": "{name} ({pages} पृष्ठ · {size})"
+  "status.current": "{name} ({pages} पृष्ठ · {size})",
+  "print.sides": "पक्ष",
+  "print.sides_one": "एक पक्ष",
+  "print.sides_two_long": "दोनों पक्ष (लंबा किनारा)",
+  "print.sides_two_short": "दोनों पक्ष (छोटा किनारा)"
 }

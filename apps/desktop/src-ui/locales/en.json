@@ -1014,5 +1014,9 @@
   "settings.word_external_engine_hint": "Off by default. When on, the Word to PDF tool uses your installed LibreOffice or Microsoft Word if found, and tells you which engine ran. Otherwise the built-in converter is used.",
   "status.created_word_pdf_external": "Created {pages}-page PDF from Word document using {engine}",
   "status.word_engine_fallback": " (built-in engine used: {reason})",
-  "status.current": "{name} ({pages} pages · {size})"
+  "status.current": "{name} ({pages} pages · {size})",
+  "print.sides": "Sides",
+  "print.sides_one": "One-sided",
+  "print.sides_two_long": "Two-sided (long edge)",
+  "print.sides_two_short": "Two-sided (short edge)"
 }

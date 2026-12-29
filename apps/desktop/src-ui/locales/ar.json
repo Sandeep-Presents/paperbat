@@ -1014,5 +1014,9 @@
   "settings.word_external_engine_hint": "مطفأ افتراضياً. عند تفعيله تستخدم أداة Word إلى PDF برنامج LibreOffice أو Microsoft Word المثبّت عندك إن وُجد، وتخبرك أي محرك عمل. وإلا يُستخدم المحوّل المدمج.",
   "status.created_word_pdf_external": "أُنشئ PDF من {pages} صفحة من مستند Word باستخدام {engine}",
   "status.word_engine_fallback": " (استُخدم المحرك المدمج: {reason})",
-  "status.current": "{name} ({pages} صفحة · {size})"
+  "status.current": "{name} ({pages} صفحة · {size})",
+  "print.sides": "الوجهان",
+  "print.sides_one": "وجه واحد",
+  "print.sides_two_long": "وجهان (حافة طويلة)",
+  "print.sides_two_short": "وجهان (حافة قصيرة)"
 }

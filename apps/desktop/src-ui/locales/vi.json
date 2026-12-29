@@ -1014,5 +1014,9 @@
   "settings.word_external_engine_hint": "Tắt theo mặc định. Khi bật, công cụ Word sang PDF dùng LibreOffice hoặc Microsoft Word đã cài và cho biết động cơ nào đã chạy. Nếu không, bộ chuyển đổi tích hợp được dùng.",
   "status.created_word_pdf_external": "Đã tạo PDF {pages} trang từ tài liệu Word bằng {engine}",
   "status.word_engine_fallback": " (đã dùng động cơ tích hợp: {reason})",
-  "status.current": "{name} ({pages} trang · {size})"
+  "status.current": "{name} ({pages} trang · {size})",
+  "print.sides": "Mặt",
+  "print.sides_one": "Một mặt",
+  "print.sides_two_long": "Hai mặt (cạnh dài)",
+  "print.sides_two_short": "Hai mặt (cạnh ngắn)"
 }

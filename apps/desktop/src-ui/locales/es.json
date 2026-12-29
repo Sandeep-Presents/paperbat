@@ -1014,5 +1014,9 @@
   "settings.word_external_engine_hint": "Desactivado por defecto. Al activarlo, la herramienta Word a PDF usa tu LibreOffice o Microsoft Word instalado y te dice qué motor se ejecutó. Si no, se usa el conversor integrado.",
   "status.created_word_pdf_external": "PDF de {pages} páginas creado desde el documento Word con {engine}",
   "status.word_engine_fallback": " (se usó el motor integrado: {reason})",
-  "status.current": "{name} ({pages} páginas · {size})"
+  "status.current": "{name} ({pages} páginas · {size})",
+  "print.sides": "Caras",
+  "print.sides_one": "Una cara",
+  "print.sides_two_long": "Doble cara (borde largo)",
+  "print.sides_two_short": "Doble cara (borde corto)"
 }

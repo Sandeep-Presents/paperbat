@@ -1014,5 +1014,9 @@
   "settings.word_external_engine_hint": "За замовчуванням вимкнено. Коли увімкнено, інструмент Word у PDF використовує встановлений LibreOffice або Microsoft Word і повідомляє, який рушій працював. Інакше використовується вбудований конвертер.",
   "status.created_word_pdf_external": "Створено PDF на {pages} стор. з документа Word за допомогою {engine}",
   "status.word_engine_fallback": " (використано вбудований рушій: {reason})",
-  "status.current": "{name} ({pages} стор. · {size})"
+  "status.current": "{name} ({pages} стор. · {size})",
+  "print.sides": "Сторони",
+  "print.sides_one": "Односторонній",
+  "print.sides_two_long": "Двосторонній (довгий край)",
+  "print.sides_two_short": "Двосторонній (короткий край)"
 }

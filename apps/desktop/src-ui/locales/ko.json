@@ -1014,5 +1014,9 @@
   "settings.word_external_engine_hint": "기본적으로 꺼져 있습니다. 켜면 Word-PDF 도구가 설치된 LibreOffice 또는 Microsoft Word를 사용하고 어떤 엔진이 실행됐는지 알려줍니다. 그렇지 않으면 내장 변환기가 사용됩니다.",
   "status.created_word_pdf_external": "{engine}을(를) 사용해 Word 문서에서 {pages}페이지 PDF를 만들었습니다",
   "status.word_engine_fallback": " (내장 엔진 사용: {reason})",
-  "status.current": "{name} ({pages}페이지 · {size})"
+  "status.current": "{name} ({pages}페이지 · {size})",
+  "print.sides": "면",
+  "print.sides_one": "단면",
+  "print.sides_two_long": "양면(긴 가장자리)",
+  "print.sides_two_short": "양면(짧은 가장자리)"
 }

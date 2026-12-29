@@ -1014,5 +1014,9 @@
   "settings.word_external_engine_hint": "既定ではオフです。オンにすると Word から PDF ツールがインストール済みの LibreOffice または Microsoft Word を使い、どのエンジンが動いたか知らせます。それ以外は内蔵コンバーターを使います。",
   "status.created_word_pdf_external": "{engine} を使って Word 文書から {pages} ページの PDF を作成しました",
   "status.word_engine_fallback": "（内蔵エンジンを使用: {reason}）",
-  "status.current": "{name} ({pages}ページ · {size})"
+  "status.current": "{name} ({pages}ページ · {size})",
+  "print.sides": "面",
+  "print.sides_one": "片面",
+  "print.sides_two_long": "両面（長辺）",
+  "print.sides_two_short": "両面（短辺）"
 }

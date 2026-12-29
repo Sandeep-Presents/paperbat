@@ -1014,5 +1014,9 @@
   "settings.word_external_engine_hint": "Standardmäßig aus. Wenn ein, nutzt das Word-zu-PDF-Werkzeug Ihr installiertes LibreOffice oder Microsoft Word und sagt, welche Engine lief. Sonst wird der eingebaute Konverter verwendet.",
   "status.created_word_pdf_external": "{pages}-seitiges PDF aus Word-Dokument mit {engine} erstellt",
   "status.word_engine_fallback": " (eingebaute Engine verwendet: {reason})",
-  "status.current": "{name} ({pages} Seiten · {size})"
+  "status.current": "{name} ({pages} Seiten · {size})",
+  "print.sides": "Seiten",
+  "print.sides_one": "Einseitig",
+  "print.sides_two_long": "Beidseitig (lange Kante)",
+  "print.sides_two_short": "Beidseitig (kurze Kante)"
 }

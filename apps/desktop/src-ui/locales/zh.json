@@ -1014,5 +1014,9 @@
   "settings.word_external_engine_hint": "默认关闭。开启后，Word 转 PDF 工具会使用您已安装的 LibreOffice 或 Microsoft Word，并告知运行了哪个引擎。否则使用内置转换器。",
   "status.created_word_pdf_external": "已使用 {engine} 从 Word 文档创建 {pages} 页 PDF",
   "status.word_engine_fallback": "（使用了内置引擎：{reason}）",
-  "status.current": "{name} ({pages} 页 · {size})"
+  "status.current": "{name} ({pages} 页 · {size})",
+  "print.sides": "面",
+  "print.sides_one": "单面",
+  "print.sides_two_long": "双面（长边）",
+  "print.sides_two_short": "双面（短边）"
 }
