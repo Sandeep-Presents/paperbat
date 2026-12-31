@@ -141,6 +141,35 @@ enum Commands {
         #[arg(short, long)]
         output: PathBuf,
     },
+    /// List the editable text lines of one page, with their position, as JSON
+    TextBlocks {
+        input: PathBuf,
+        #[arg(long)]
+        page: u32,
+    },
+    /// Rewrite one text line of a page in place; an empty text deletes it
+    EditText {
+        input: PathBuf,
+        #[arg(long)]
+        page: u32,
+        /// `op_index` given by `text-blocks`
+        #[arg(long)]
+        block: usize,
+        #[arg(long, allow_hyphen_values = true)]
+        text: String,
+        #[arg(short, long)]
+        output: PathBuf,
+    },
+    /// Replace a text everywhere in the document
+    ReplaceText {
+        input: PathBuf,
+        #[arg(long, allow_hyphen_values = true)]
+        find: String,
+        #[arg(long, allow_hyphen_values = true)]
+        replace: String,
+        #[arg(short, long)]
+        output: PathBuf,
+    },
     /// Insert an image (PNG, JPEG, WebP) onto a PDF page
     InsertImage {
         input: PathBuf,
@@ -562,7 +591,7 @@ enum Commands {
     /// Add free-form text onto a page at normalized coordinates
     AddText {
         input: PathBuf,
-        #[arg(long)]
+        #[arg(long, allow_hyphen_values = true)]
         text: String,
         #[arg(long, default_value_t = 1)]
         page: u32,
@@ -857,6 +886,30 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 file.display(),
                 output.display()
             );
+        }
+        Commands::TextBlocks { input, page } => {
+            let content = pdf_core::inspect_page_elements(&input, page)?;
+            println!("{}", serde_json::to_string(&content.text_blocks)?);
+        }
+        Commands::EditText {
+            input,
+            page,
+            block,
+            text,
+            output,
+        } => {
+            let style = pdf_core::TextEditStyle::default();
+            pdf_core::edit_text_block_styled(&input, page, block, &text, &style, &output)?;
+            println!("Edited text on page {page} -> {}", output.display());
+        }
+        Commands::ReplaceText {
+            input,
+            find,
+            replace,
+            output,
+        } => {
+            let count = pdf_core::find_and_replace_text(&input, &find, &replace, None, &output)?;
+            println!("Replaced {count}");
         }
         Commands::InsertImage {
             input,
