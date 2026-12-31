@@ -1318,6 +1318,74 @@ fn build_structured_pdf(path: &std::path::Path, variant: u32, page_count: u32) {
 }
 
 #[test]
+fn external_bookmarks_do_not_start_local_chapters() {
+    use lopdf::{Document, Object};
+
+    let dir = temp_dir("external_bookmarks");
+    let source = dir.join("book.pdf");
+    create_sample_pdf(&source, 4).unwrap();
+    let mut doc = Document::load(&source).unwrap();
+    let pages = doc.get_pages();
+    let outlines = doc.new_object_id();
+    let remote = doc.new_object_id();
+    let embedded = doc.new_object_id();
+    let local = doc.new_object_id();
+
+    // Both external destinations would also resolve in this document.
+    let action = doc.add_object(dictionary! {
+        "S" => "GoToR", "F" => Object::string_literal("other.pdf"),
+        "D" => vec![Object::Integer(1), Object::Name(b"Fit".to_vec())],
+    });
+    doc.set_object(
+        remote,
+        dictionary! {
+            "Title" => Object::string_literal("Remote"), "Parent" => outlines, "Next" => embedded,
+            "A" => action,
+        },
+    );
+    doc.set_object(embedded, dictionary! {
+        "Title" => Object::string_literal("Embedded"), "Parent" => outlines, "Prev" => remote, "Next" => local,
+        "A" => dictionary! {
+            "S" => "GoToE", "T" => dictionary! { "R" => "C", "N" => Object::string_literal("extra.pdf") },
+            "D" => "appendix",
+        },
+    });
+    doc.set_object(local, dictionary! {
+        "Title" => Object::string_literal("Chapter"), "Parent" => outlines, "Prev" => embedded,
+        "A" => dictionary! { "S" => "GoTo", "D" => vec![Object::Reference(pages[&3]), Object::Name(b"Fit".to_vec())] },
+    });
+    doc.set_object(
+        outlines,
+        dictionary! {
+            "Type" => "Outlines", "First" => remote, "Last" => local, "Count" => 3,
+        },
+    );
+    let catalog = doc.catalog_mut().unwrap();
+    catalog.set("Outlines", outlines);
+    catalog.set(
+        "Dests",
+        dictionary! {
+            "appendix" => vec![Object::Reference(pages[&4]), Object::Name(b"Fit".to_vec())],
+        },
+    );
+    doc.save(&source).unwrap();
+
+    let bookmarks = list_bookmarks(&source).unwrap();
+    let destinations: Vec<_> = bookmarks
+        .iter()
+        .map(|b| (b.title.as_str(), b.page_number))
+        .collect();
+    let parts = pdf_core::split_pdf_by_bookmarks(&source, 0, &dir.join("parts")).unwrap();
+    let ranges: Vec<_> = parts.iter().map(|p| (p.start_page, p.end_page)).collect();
+    assert_eq!(
+        destinations,
+        [("Remote", None), ("Embedded", None), ("Chapter", Some(3))]
+    );
+    assert_eq!(ranges, [(1, 2), (3, 4)]);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn merge_preserves_outlines_forms_and_metadata() {
     let dir = temp_dir("merge_structure");
     let a = dir.join("a.pdf");

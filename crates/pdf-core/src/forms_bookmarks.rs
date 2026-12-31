@@ -263,6 +263,12 @@ fn walk_outline_node(
             .and_then(|d| resolve_dest_page(doc, d, page_lookup, named_dests, total_pages))
             .or_else(|| {
                 let action = dict.get(b"A").ok().and_then(|a| resolve_dict(doc, a))?;
+                // Only GoTo targets this document. Keep accepting a missing /S as in merge.
+                if let Ok(kind) = action.get(b"S")
+                    && resolve_obj(doc, kind)?.as_name().ok()? != b"GoTo"
+                {
+                    return None;
+                }
                 let d_obj = action.get(b"D").ok()?;
                 resolve_dest_page(doc, d_obj, page_lookup, named_dests, total_pages)
             });
