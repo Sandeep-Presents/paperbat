@@ -9,9 +9,9 @@ use crate::i18n::use_i18n;
 use crate::icons::*;
 use crate::tauri_api::{
     self, BookmarkItem, CompareReport, CropMargins, DocumentAnnotation, EditableImageBlock,
-    EditableTextBlock, FormFieldInfo, HeaderFooterConfig, NormPoint, NormalizedRect,
-    PageEditableContent, PageTransform, PdfSummary, PreflightReport, RenderedPage, RgbColor,
-    SearchHit, SignatureInfo, SystemFontFamily, format_bytes, hex_to_rgb, rgb_to_hex,
+    EditableObjectKind, EditableTextBlock, FormFieldInfo, HeaderFooterConfig, NormPoint,
+    NormalizedRect, PageEditableContent, PageTransform, PdfSummary, PreflightReport, RenderedPage,
+    RgbColor, SearchHit, SignatureInfo, SystemFontFamily, format_bytes, hex_to_rgb, rgb_to_hex,
 };
 use crate::tool_registry::HomePrefs;
 use crate::types::{OpenTab, OrganizeGridItem, StatusKind};
@@ -712,6 +712,117 @@ struct DragInteraction {
     start_x: f32,
     start_y: f32,
     orig: NormalizedRect,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct ObjectSelection {
+    kind: EditableObjectKind,
+    op_index: usize,
+    rect: NormalizedRect,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct ExistingObjectDrag {
+    page: u32,
+    kind: EditableObjectKind,
+    op_index: usize,
+    pointer_id: i32,
+    start: NormPoint,
+    original: NormalizedRect,
+    rect: NormalizedRect,
+    resize: bool,
+}
+
+impl ExistingObjectDrag {
+    fn update(&mut self, point: NormPoint) {
+        let dx = point.x - self.start.x;
+        let dy = point.y - self.start.y;
+        let o = self.original;
+        self.rect = if self.resize {
+            let max_w = (1.0 - o.x).max(0.0);
+            let max_h = (1.0 - o.y).max(0.0);
+            NormalizedRect {
+                width: (o.width + dx).clamp(0.005_f32.min(max_w), max_w),
+                height: (o.height + dy).clamp(0.005_f32.min(max_h), max_h),
+                ..o
+            }
+        } else {
+            NormalizedRect {
+                x: (o.x + dx).clamp(0.0, (1.0 - o.width).max(0.0)),
+                y: (o.y + dy).clamp(0.0, (1.0 - o.height).max(0.0)),
+                ..o
+            }
+        };
+    }
+}
+
+fn duplicate_object_rect(mut rect: NormalizedRect) -> NormalizedRect {
+    let offset = |pos: f32, size: f32| {
+        if pos + size + 0.025 <= 1.0 {
+            pos + 0.025
+        } else {
+            (pos - 0.025).max(0.0)
+        }
+    };
+    rect.x = offset(rect.x, rect.width);
+    rect.y = offset(rect.y, rect.height);
+    rect
+}
+
+#[cfg(test)]
+mod object_drag_tests {
+    use super::*;
+
+    #[test]
+    fn object_drag_clamps_move_and_resize_to_page() {
+        let original = NormalizedRect {
+            x: 0.2,
+            y: 0.2,
+            width: 0.3,
+            height: 0.3,
+        };
+        let mut drag = ExistingObjectDrag {
+            page: 1,
+            kind: EditableObjectKind::Image,
+            op_index: 0,
+            pointer_id: 1,
+            start: NormPoint { x: 0.2, y: 0.2 },
+            original,
+            rect: original,
+            resize: false,
+        };
+        drag.update(NormPoint { x: 1.0, y: 1.0 });
+        assert!((drag.rect.x - 0.7).abs() < 1e-6);
+        assert!((drag.rect.y - 0.7).abs() < 1e-6);
+        assert_eq!(drag.rect.width, original.width);
+        drag.resize = true;
+        drag.update(NormPoint { x: 1.0, y: 1.0 });
+        assert_eq!(drag.rect.x, original.x);
+        assert!((drag.rect.width - 0.8).abs() < 1e-6);
+        drag.update(NormPoint { x: 0.0, y: 0.0 });
+        assert!(drag.rect.width > 0.0);
+    }
+    #[test]
+    fn duplicate_offset_preserves_size_and_stays_on_page() {
+        let original = NormalizedRect {
+            x: 0.8,
+            y: 0.8,
+            width: 0.2,
+            height: 0.2,
+        };
+        let copy = duplicate_object_rect(original);
+        assert!(copy.x < original.x && copy.y < original.y);
+        assert_eq!(copy.width, original.width);
+        assert_eq!(copy.height, original.height);
+        assert!(copy.x + copy.width <= 1.0 && copy.y + copy.height <= 1.0);
+        let full_page = NormalizedRect {
+            x: 0.0,
+            y: 0.0,
+            width: 1.0,
+            height: 1.0,
+        };
+        assert_eq!(duplicate_object_rect(full_page), full_page);
+    }
 }
 
 /// Radius of the active render window around the current page.
@@ -1474,6 +1585,9 @@ pub fn DocumentStudio(
     let (selected_text_block, set_selected_text_block) = signal::<Option<EditableTextBlock>>(None);
     let (selected_image_block, set_selected_image_block) =
         signal::<Option<EditableImageBlock>>(None);
+    let (selected_object, set_selected_object) = signal::<Option<ObjectSelection>>(None);
+    let (arrange_objects, set_arrange_objects) = signal(false);
+    let (object_drag, set_object_drag) = signal::<Option<ExistingObjectDrag>>(None);
     let (edit_block_value, set_edit_block_value) = signal(String::new());
     let (edit_block_font_size, set_edit_block_font_size) = signal::<f32>(12.0);
     let (edit_block_font_family, set_edit_block_font_family) = signal("original".to_string());
@@ -1738,9 +1852,8 @@ pub fn DocumentStudio(
             });
         } else {
             let target_page = annot.page;
-            let found_idx = pages.with_untracked(|list| {
-                list.iter().position(|p| p.source_page == target_page)
-            });
+            let found_idx =
+                pages.with_untracked(|list| list.iter().position(|p| p.source_page == target_page));
             if let Some(idx) = found_idx {
                 programmatic_scroll_until.set_value(js_sys::Date::now() + 450.0);
                 set_active_index.set(idx);
@@ -1783,10 +1896,8 @@ pub fn DocumentStudio(
                 )
                 .await
                 {
-                    Ok(()) => on_apply_edit.run((
-                        out,
-                        i18n.t("studio.comments.updated", "Updated comment"),
-                    )),
+                    Ok(()) => on_apply_edit
+                        .run((out, i18n.t("studio.comments.updated", "Updated comment"))),
                     Err(err) => on_status.run((StatusKind::Err, err)),
                 },
                 Err(err) => on_status.run((StatusKind::Err, err)),
@@ -2182,6 +2293,8 @@ pub fn DocumentStudio(
         set_selected_text_block.set(None);
         set_selected_image_block.set(None);
         set_selection_popover.set(None);
+        set_selected_object.set(None);
+        set_object_drag.set(None);
         match mode {
             QuickMode::Comment => {
                 set_left_open.set(true);
@@ -2438,6 +2551,8 @@ pub fn DocumentStudio(
             set_selected_text_block.set(None);
             set_selected_image_block.set(None);
             set_selection_popover.set(None);
+            set_selected_object.set(None);
+            set_object_drag.set(None);
             set_edit_block_pos_override.set(None);
             set_popover_offset.set((0.0, 0.0));
             set_split_spec.set(format!("1-{}", page_count.clamp(1, 2)));
@@ -2844,6 +2959,8 @@ pub fn DocumentStudio(
         set_selected_text_block.set(None);
         set_selected_image_block.set(None);
         set_selection_popover.set(None);
+        set_selected_object.set(None);
+        set_object_drag.set(None);
 
         wasm_bindgen_futures::spawn_local(async move {
             match tauri_api::inspect_page_elements(&path, page_num).await {
@@ -3032,6 +3149,8 @@ pub fn DocumentStudio(
                     }
                     set_selected_text_block.set(None);
                     set_selected_image_block.set(None);
+                    set_selected_object.set(None);
+                    set_object_drag.set(None);
                     place_image(img_path, visible_page_center());
                 }
                 Ok(None) => on_status.run((
@@ -3383,6 +3502,8 @@ pub fn DocumentStudio(
                 set_quick_mode.set(QuickMode::Select);
                 set_selected_text_block.set(None);
                 set_selected_image_block.set(None);
+                set_selected_object.set(None);
+                set_object_drag.set(None);
                 set_pending_sig.set(None);
                 set_pending_sig_aspect.set(None);
                 set_pending_insert_image.set(None);
@@ -3676,6 +3797,143 @@ pub fn DocumentStudio(
         Some(NormPoint { x, y })
     };
 
+    // Existing-object edits use an outline preview and commit once on pointer-up.
+    let start_existing_object_drag = move |ev: leptos::ev::PointerEvent,
+                                           selection: ObjectSelection,
+                                           image: Option<EditableImageBlock>,
+                                           resize: bool| {
+        ev.stop_propagation();
+        if ev.button() != 0 || busy.get_untracked() || current_rotate_delta.get_untracked() != 0 {
+            return;
+        }
+        let Some(start) = get_norm_point(ev.client_x(), ev.client_y()) else {
+            return;
+        };
+        let Some(el) = ev
+            .current_target()
+            .and_then(|t| t.dyn_into::<web_sys::Element>().ok())
+        else {
+            return;
+        };
+        if el.set_pointer_capture(ev.pointer_id()).is_err() {
+            return;
+        }
+        ev.prevent_default();
+        set_selected_text_block.set(None);
+        set_selected_image_block.set(image);
+        set_selected_object.set(Some(selection));
+        set_object_drag.set(Some(ExistingObjectDrag {
+            page: current_source_page.get_untracked(),
+            kind: selection.kind,
+            op_index: selection.op_index,
+            pointer_id: ev.pointer_id(),
+            start,
+            original: selection.rect,
+            rect: selection.rect,
+            resize,
+        }));
+    };
+    let move_existing_object_drag = move |ev: leptos::ev::PointerEvent| {
+        let Some(mut drag) = object_drag.get_untracked() else {
+            return;
+        };
+        if drag.pointer_id != ev.pointer_id() {
+            return;
+        }
+        ev.stop_propagation();
+        if let Some(point) = get_norm_point(ev.client_x(), ev.client_y()) {
+            drag.update(point);
+            set_object_drag.set(Some(drag));
+        }
+    };
+    let apply_object_transform = move |page, selection: ObjectSelection, rect, duplicate| {
+        let path = tab.with_untracked(|t| t.meta.file_path.clone());
+        set_busy.set(true);
+        wasm_bindgen_futures::spawn_local(async move {
+            match tauri_api::create_temp_output("edit-object").await {
+                Ok(out) => match tauri_api::transform_pdf_object(
+                    &path,
+                    page,
+                    selection.kind,
+                    selection.op_index,
+                    rect,
+                    duplicate,
+                    &out,
+                )
+                .await
+                {
+                    Ok(()) => on_apply_edit.run((
+                        out,
+                        if duplicate {
+                            i18n.t(
+                                "studio.status.duplicated_object",
+                                "Duplicated editable object",
+                            )
+                        } else {
+                            i18n.t(
+                                "studio.status.repositioned_object",
+                                "Repositioned editable object",
+                            )
+                        },
+                    )),
+                    Err(err) => on_status.run((StatusKind::Err, err)),
+                },
+                Err(err) => on_status.run((StatusKind::Err, err)),
+            }
+            set_busy.try_set(false);
+        });
+    };
+    let finish_existing_object_drag = move |ev: leptos::ev::PointerEvent| {
+        let Some(mut drag) = object_drag.get_untracked() else {
+            return;
+        };
+        if drag.pointer_id != ev.pointer_id() {
+            return;
+        }
+        ev.stop_propagation();
+        set_object_drag.set(None);
+        if let Some(point) = get_norm_point(ev.client_x(), ev.client_y()) {
+            drag.update(point);
+        }
+        if drag.page != current_source_page.get_untracked()
+            || busy.get_untracked()
+            || current_rotate_delta.get_untracked() != 0
+            || drag.rect == drag.original
+        {
+            return;
+        }
+        apply_object_transform(
+            drag.page,
+            ObjectSelection {
+                kind: drag.kind,
+                op_index: drag.op_index,
+                rect: drag.original,
+            },
+            drag.rect,
+            false,
+        );
+    };
+    let cancel_existing_object_drag = move |ev: leptos::ev::PointerEvent| {
+        if object_drag.with_untracked(|d| d.is_some_and(|d| d.pointer_id == ev.pointer_id())) {
+            ev.stop_propagation();
+            set_object_drag.set(None);
+        }
+    };
+    let handle_duplicate_object = move |_| {
+        let Some(selection) = selected_object.get_untracked() else {
+            return;
+        };
+        if busy.get_untracked() || current_rotate_delta.get_untracked() != 0 {
+            return;
+        }
+        apply_object_transform(
+            current_source_page.get_untracked(),
+            selection,
+            duplicate_object_rect(selection.rect),
+            true,
+        );
+    };
+
     // Draggable & Corner-Resizable Overlay Pointer Handlers
     let start_overlay_drag = move |ev: leptos::ev::PointerEvent, kind: DragKind| {
         ev.stop_propagation();
@@ -3837,6 +4095,8 @@ pub fn DocumentStudio(
             QuickMode::EditContent => {
                 set_selected_text_block.set(None);
                 set_selected_image_block.set(None);
+                set_selected_object.set(None);
+                set_object_drag.set(None);
             }
             QuickMode::Highlight
             | QuickMode::Redact
@@ -4671,6 +4931,7 @@ pub fn DocumentStudio(
                 return;
             };
             set_selected_image_block.try_set(None);
+            set_selected_object.try_set(None);
             set_busy.try_set(true);
             match tauri_api::create_temp_output("replace-img").await {
                 Ok(out) => match tauri_api::replace_pdf_image(
@@ -4703,6 +4964,8 @@ pub fn DocumentStudio(
             return;
         };
         set_selected_image_block.set(None);
+        set_selected_object.set(None);
+        set_object_drag.set(None);
         let path = tab.with_untracked(|t| t.meta.file_path.clone());
         let page = current_source_page.get_untracked();
         set_busy.set(true);
@@ -7057,41 +7320,58 @@ pub fn DocumentStudio(
                         <div class="active-mode-banner">
                             {move || match quick_mode.get() {
                                 QuickMode::EditContent => {
-                                    if let Some(img) = selected_image_block.get() {
-                                        let xname = img.xobject_name.clone();
-                                        view! {
-                                            <>
-                                                <span style="color:#c084fc;font-weight:600">
-                                                    {move || i18n.tf("studio.selected_image", "Selected Image ({name}):", &[("name", &xname)])}
+                                    view! {
+                                        <button
+                                            type="button"
+                                            class=move || if arrange_objects.get() { "btn btn-primary" } else { "btn" }
+                                            aria-pressed=move || arrange_objects.get().to_string()
+                                            disabled=move || busy.get() || selected_text_block.with(Option::is_some)
+                                            title=move || i18n.t("studio.arrange_hint", "Save or close a text edit before arranging objects")
+                                            on:click=move |_| {
+                                                set_arrange_objects.update(|v| *v = !*v);
+                                                set_selected_object.set(None);
+                                                set_selected_image_block.set(None);
+                                                set_object_drag.set(None);
+                                            }
+                                        >{move || if arrange_objects.get() {
+                                            i18n.t("studio.arrange_on", "Arrange objects: on")
+                                        } else {
+                                            i18n.t("studio.arrange_off", "Arrange objects")
+                                        }}</button>
+                                        <Show when=move || selected_object.with(Option::is_some)>
+                                            <button type="button" class="btn"
+                                                disabled=move || busy.get() || current_rotate_delta.get() != 0
+                                                on:click=handle_duplicate_object
+                                            >{move || i18n.t("org.duplicate", "Duplicate")}</button>
+                                        </Show>
+                                        {move || if let Some(img) = selected_image_block.get() {
+                                            let xname = img.xobject_name.clone();
+                                            view! {
+                                                <>
+                                                    <span style="color:#c084fc;font-weight:600">
+                                                        {move || i18n.tf("studio.selected_image", "Selected Image ({name}):", &[("name", &xname)])}
+                                                    </span>
+                                                    <button type="button" class="btn btn-primary" disabled=move || busy.get() on:click=handle_replace_image>
+                                                        {move || i18n.t("studio.replace_image", "Replace Image…")}
+                                                    </button>
+                                                    <button type="button" class="btn btn-danger" disabled=move || busy.get() on:click=handle_delete_image>
+                                                        {svg_icon(IC_TRASH, 13, "currentColor")}
+                                                        " " {move || i18n.t("studio.delete_image", "Delete Image")}
+                                                    </button>
+                                                </>
+                                            }.into_any()
+                                        } else if arrange_objects.get() {
+                                            view! { <span>{move || i18n.t("studio.arrange_body", "Drag supported text, image or shape boxes to move; select and drag a corner to resize.")}</span> }.into_any()
+                                        } else {
+                                            view! {
+                                                <span>
+                                                    <strong>{move || i18n.t("studio.inplace_mode_title", "In-Place Edit Mode:")}</strong>
+                                                    " " {move || i18n.t("studio.inplace_mode_body", "Click any blue text box or violet image box on the page to edit live (edits are instant & undoable with")}
+                                                    " " <kbd>{crate::i18n::shortcut("Ctrl+Z")}</kbd> ")."
                                                 </span>
-                                                <button
-                                                    type="button"
-                                                    class="btn btn-primary"
-                                                    disabled=move || busy.get()
-                                                    on:click=handle_replace_image
-                                                >
-                                                    {move || i18n.t("studio.replace_image", "Replace Image…")}
-                                                </button>
-                                                <button
-                                                    type="button"
-                                                    class="btn btn-danger"
-                                                    disabled=move || busy.get()
-                                                    on:click=handle_delete_image
-                                                >
-                                                    {svg_icon(IC_TRASH, 13, "currentColor")}
-                                                    " " {move || i18n.t("studio.delete_image", "Delete Image")}
-                                                </button>
-                                            </>
-                                        }.into_any()
-                                    } else {
-                                        view! {
-                                            <span>
-                                                <strong>{move || i18n.t("studio.inplace_mode_title", "In-Place Edit Mode:")}</strong>
-                                                " " {move || i18n.t("studio.inplace_mode_body", "Click any blue text box or violet image box on the page to edit live (edits are instant & undoable with")}
-                                                " " <kbd>{crate::i18n::shortcut("Ctrl+Z")}</kbd> ")."
-                                            </span>
-                                        }.into_any()
-                                    }
+                                            }.into_any()
+                                        }}
+                                    }.into_any()
                                 }
                                 QuickMode::Text => view! {
                                     <>
@@ -7441,6 +7721,8 @@ pub fn DocumentStudio(
                                     set_quick_mode.set(QuickMode::Select);
                                     set_selected_text_block.set(None);
                                     set_selected_image_block.set(None);
+                                    set_selected_object.set(None);
+                                    set_object_drag.set(None);
                                     set_pending_sig.set(None);
                                     set_pending_sig_aspect.set(None);
                                     set_pending_insert_image.set(None);
@@ -7731,34 +8013,81 @@ pub fn DocumentStudio(
                                                             if content.page_number != src_page {
                                                                 return ().into_any();
                                                             }
+                                                            let shape_boxes = content.shape_blocks.into_iter().map(|shape| {
+                                                                let selection = ObjectSelection {
+                                                                    kind: EditableObjectKind::Shape,
+                                                                    op_index: shape.op_index,
+                                                                    rect: NormalizedRect { x: shape.x, y: shape.y, width: shape.width, height: shape.height },
+                                                                };
+                                                                let selected = move || selected_object.with(|s| s.is_some_and(|s| s.kind == selection.kind && s.op_index == selection.op_index));
+                                                                view! {
+                                                                    <div
+                                                                        class=move || if selected() { "edit-bbox edit-bbox-shape selected" } else { "edit-bbox edit-bbox-shape" }
+                                                                        style=move || {
+                                                                            let r = object_drag.with(|d| d.filter(|d| d.kind == selection.kind && d.op_index == selection.op_index && d.page == src_page).map(|d| d.rect)).unwrap_or(selection.rect);
+                                                                            format!("left:{}%;top:{}%;width:{}%;height:{}%;display:{}", r.x*100.0,r.y*100.0,r.width*100.0,r.height*100.0, if arrange_objects.get() { "block" } else { "none" })
+                                                                        }
+                                                                        title=move || i18n.t("studio.bbox_shape_arrange", "Drag shape to move; select then drag corner to resize")
+                                                                        on:pointerdown=move |ev| start_existing_object_drag(ev, selection, None, false)
+                                                                        on:pointermove=move_existing_object_drag
+                                                                        on:pointerup=finish_existing_object_drag
+                                                                        on:pointercancel=cancel_existing_object_drag
+                                                                        on:lostpointercapture=cancel_existing_object_drag
+                                                                        on:click=move |ev: leptos::ev::MouseEvent| ev.stop_propagation()
+                                                                    >
+                                                                        <div class="existing-object-resize-handle"
+                                                                            style:display=move || if selected() && !busy.get() { "block" } else { "none" }
+                                                                            on:pointerdown=move |ev| start_existing_object_drag(ev, selection, None, true)
+                                                                        />
+                                                                    </div>
+                                                                }
+                                                            }).collect_view();
                                                             let img_boxes = content.image_blocks.into_iter().map(|img| {
                                                                 let op_idx = img.op_index;
-                                                                let img_for_click = img.clone();
-                                                                let style_str = format!(
-                                                                    "left:{}%;top:{}%;width:{}%;height:{}%",
-                                                                    img.x * 100.0,
-                                                                    img.y * 100.0,
-                                                                    img.width * 100.0,
-                                                                    img.height * 100.0
-                                                                );
+                                                                let can_transform = img.can_transform;
+                                                                let img_for_drag = img.clone();
+                                                                let img_for_resize = img.clone();
+                                                                let original = NormalizedRect { x: img.x, y: img.y, width: img.width, height: img.height };
+                                                                let selection = ObjectSelection { kind: EditableObjectKind::Image, op_index: op_idx, rect: original };
+                                                                let selected = move || selected_image_block.with(|s| s.as_ref().map(|b| b.op_index) == Some(op_idx));
                                                                 let xobj_name = img.xobject_name.clone();
                                                                 view! {
                                                                     <div
-                                                                        class=move || {
-                                                                            if selected_image_block.with(|s| s.as_ref().map(|b| b.op_index) == Some(op_idx)) {
-                                                                                "edit-bbox edit-bbox-image selected"
+                                                                        class=move || if !can_transform { "edit-bbox edit-bbox-image object-unsupported" } else if selected() { "edit-bbox edit-bbox-image selected" } else { "edit-bbox edit-bbox-image" }
+                                                                        style=move || {
+                                                                            let r = object_drag.with(|d| d.filter(|d| d.kind == EditableObjectKind::Image && d.op_index == op_idx && d.page == src_page).map(|d| d.rect)).unwrap_or(original);
+                                                                            format!("left:{}%;top:{}%;width:{}%;height:{}%", r.x*100.0,r.y*100.0,r.width*100.0,r.height*100.0)
+                                                                        }
+                                                                        title=move || if can_transform {
+                                                                            i18n.tf("studio.bbox_img_move_title", "Drag to move, use the corner to resize ({name})", &[("name", &xobj_name)])
+                                                                        } else {
+                                                                            i18n.t("studio.bbox_img_unsupported", "Clipped or unsupported image placement; click to select for replacement or deletion")
+                                                                        }
+                                                                        on:pointerdown=move |ev: leptos::ev::PointerEvent| {
+                                                                            if can_transform {
+                                                                                start_existing_object_drag(ev, selection, Some(img_for_drag.clone()), false);
                                                                             } else {
-                                                                                "edit-bbox edit-bbox-image"
+                                                                                ev.stop_propagation();
+                                                                                if ev.button() == 0 && !busy.get_untracked() {
+                                                                                    set_selected_text_block.set(None);
+                                                                                    set_selected_image_block.set(Some(img_for_drag.clone()));
+                                                                                    set_selected_object.set(None);
+                                                                                    set_object_drag.set(None);
+                                                                                }
                                                                             }
                                                                         }
-                                                                        style=style_str
-                                                                        title=move || i18n.tf("studio.bbox_img_title", "Click to replace or delete image ({name})", &[("name", &xobj_name)])
-                                                                        on:click=move |ev: leptos::ev::MouseEvent| {
-                                                                            ev.stop_propagation();
-                                                                            set_selected_text_block.set(None);
-                                                                            set_selected_image_block.set(Some(img_for_click.clone()));
-                                                                        }
-                                                                    />
+                                                                        on:pointermove=move_existing_object_drag
+                                                                        on:pointerup=finish_existing_object_drag
+                                                                        on:pointercancel=cancel_existing_object_drag
+                                                                        on:lostpointercapture=cancel_existing_object_drag
+                                                                        on:click=move |ev: leptos::ev::MouseEvent| ev.stop_propagation()
+                                                                    >
+                                                                        <div
+                                                                            class="existing-object-resize-handle"
+                                                                            style:display=move || if selected() && can_transform && !busy.get() { "block" } else { "none" }
+                                                                            on:pointerdown=move |ev| start_existing_object_drag(ev, selection, Some(img_for_resize.clone()), true)
+                                                                        />
+                                                                    </div>
                                                                 }
                                                             }).collect_view();
 
@@ -7791,10 +8120,20 @@ pub fn DocumentStudio(
                                                                 let tb_w = tb.width;
                                                                 let tb_h = tb.height;
                                                                 let tb_font_name = tb.font_name.clone();
+                                                                let can_transform = tb.can_transform;
+                                                                let selection = ObjectSelection {
+                                                                    kind: EditableObjectKind::Text, op_index: op_idx,
+                                                                    rect: NormalizedRect { x: tb_orig_x, y: tb_orig_y, width: tb_w, height: tb_h },
+                                                                };
+                                                                let arranged = move || selected_object.with(|s| s.is_some_and(|s| s.kind == EditableObjectKind::Text && s.op_index == op_idx));
                                                                 let is_sel = move || {
                                                                     selected_text_block.with(|s| s.as_ref().map(|b| b.op_index) == Some(op_idx))
                                                                 };
                                                                 let box_style = move || {
+                                                                    if arrange_objects.get() {
+                                                                        let r = object_drag.with(|d| d.filter(|d| d.kind == EditableObjectKind::Text && d.op_index == op_idx && d.page == src_page).map(|d| d.rect)).unwrap_or(selection.rect);
+                                                                        return format!("left:{}%;top:{}%;width:{}%;height:{}%", r.x*100.0,r.y*100.0,r.width*100.0,r.height*100.0);
+                                                                    }
                                                                     if is_sel() {
                                                                         let pos_ov = edit_block_pos_override.get();
                                                                         let (bx, by) = pos_ov.unwrap_or((tb_orig_x, tb_orig_y));
@@ -7844,18 +8183,37 @@ pub fn DocumentStudio(
                                                                 view! {
                                                                     <div
                                                                         class=move || {
-                                                                            if is_sel() {
+                                                                            if arrange_objects.get() {
+                                                                                if arranged() { "edit-bbox edit-bbox-text object-arrange selected" }
+                                                                                else if can_transform { "edit-bbox edit-bbox-text object-arrange" }
+                                                                                else { "edit-bbox edit-bbox-text object-unsupported" }
+                                                                            } else if is_sel() {
                                                                                 "edit-bbox edit-bbox-text selected"
                                                                             } else {
                                                                                 "edit-bbox edit-bbox-text"
                                                                             }
                                                                         }
                                                                         style=box_style
-                                                                        title=move || i18n.tf("studio.bbox_txt_title", "Click to edit in-place: \"{text}\"", &[("text", &orig_text_for_title)])
+                                                                        title=move || if arrange_objects.get() {
+                                                                            if can_transform { i18n.t("studio.bbox_text_arrange", "Drag text to move; select then drag corner to resize") }
+                                                                            else { i18n.t("studio.bbox_text_unsupported", "This text block cannot be moved without altering other content") }
+                                                                        } else { i18n.tf("studio.bbox_txt_title", "Click to edit in-place: \"{text}\"", &[("text", &orig_text_for_title)]) }
+                                                                        on:pointerdown=move |ev| {
+                                                                            if arrange_objects.get_untracked() && can_transform {
+                                                                                start_existing_object_drag(ev, selection, None, false);
+                                                                            }
+                                                                        }
+                                                                        on:pointermove=move_existing_object_drag
+                                                                        on:pointerup=finish_existing_object_drag
+                                                                        on:pointercancel=cancel_existing_object_drag
+                                                                        on:lostpointercapture=cancel_existing_object_drag
                                                                         on:click=move |ev: leptos::ev::MouseEvent| {
                                                                             ev.stop_propagation();
+                                                                            if arrange_objects.get_untracked() { return; }
                                                                             if !is_sel() {
                                                                                 set_selected_image_block.set(None);
+                                                                                set_selected_object.set(None);
+                                                                                set_object_drag.set(None);
                                                                                 set_edit_block_value.set(tb_for_click.text.clone());
                                                                                 set_edit_block_font_size.set(tb_for_click.font_size);
                                                                                 set_edit_block_font_family.set("original".to_string());
@@ -7892,6 +8250,10 @@ pub fn DocumentStudio(
                                                                             }
                                                                         }
                                                                     >
+                                                                        <div class="existing-object-resize-handle"
+                                                                            style:display=move || if arrange_objects.get() && arranged() && !busy.get() { "block" } else { "none" }
+                                                                            on:pointerdown=move |ev| start_existing_object_drag(ev, selection, None, true)
+                                                                        />
                                                                         <Show when=is_sel>
                                                                             <div
                                                                                 class="inline-bbox-drag-handle"
@@ -7961,7 +8323,7 @@ pub fn DocumentStudio(
 
                                                             view! {
                                                                 <div class="pdf-edit-layer">
-                                                                    {img_boxes}
+                                                                    {shape_boxes}{img_boxes}
                                                                     {txt_boxes}
                                                                 </div>
                                                             }.into_any()

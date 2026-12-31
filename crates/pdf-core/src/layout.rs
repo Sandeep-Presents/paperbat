@@ -22,6 +22,7 @@
 //! estimated (no per-font width tables), and rotated text is grouped by
 //! its origin only.
 
+use crate::edit_in_place::FontMetrics;
 use crate::rtl::{fix_rtl_line, is_rtl_dominant, visual_to_logical};
 use lopdf::content::Content;
 use lopdf::{Dictionary, Document, Object, ObjectId};
@@ -138,37 +139,48 @@ fn parse_cid_font_widths(doc: &Document, font_dict: &Dictionary) -> Option<CidFo
     Some(CidFontWidths { widths, default_w })
 }
 
-/// Decode a show-text operand list into (text, TJ adjustment in em, optional exact Type0 width in em).
+/// Decode a show-text operand list including numerical advances, which may appear
+/// without strings (for instance after a direct text-object duplicate).
+struct DecodedShow {
+    text: String,
+    adjust_em: f32,
+    exact_em: Option<f32>,
+    simple_chars: usize,
+    simple_spaces: usize,
+}
+
 fn decode_operands(
     encoding: &lopdf::Encoding,
     cid_widths: Option<&CidFontWidths>,
+    simple_metrics: Option<&FontMetrics>,
     operands: &[Object],
-    text: &mut String,
-    adjust_em: &mut f32,
-    exact_em: &mut Option<f32>,
+    show: &mut DecodedShow,
 ) {
     for operand in operands {
         match operand {
             Object::String(bytes, _) => {
-                let _ = encoding.write_to_string(bytes, text);
-                if let Some(cw) = cid_widths
-                    && bytes.len() >= 2
+                let _ = encoding.write_to_string(bytes, &mut show.text);
+                let width = if let Some(cw) = cid_widths
                     && bytes.len().is_multiple_of(2)
                 {
-                    let sum = bytes
-                        .as_chunks::<2>()
-                        .0
-                        .iter()
-                        .map(|c| cw.width_em(u16::from_be_bytes(*c)))
-                        .sum::<f32>();
-                    *exact_em = Some(exact_em.unwrap_or(0.0) + sum);
-                }
+                    Some(
+                        bytes
+                            .as_chunks::<2>()
+                            .0
+                            .iter()
+                            .map(|c| cw.width_em(u16::from_be_bytes(*c)))
+                            .sum::<f32>(),
+                    )
+                } else {
+                    simple_metrics.and_then(|m| m.exact_simple_width_em(bytes))
+                };
+                show.exact_em = show.exact_em.zip(width).map(|(prev, w)| prev + w);
+                show.simple_chars += bytes.len();
+                show.simple_spaces += bytes.iter().filter(|&&b| b == b' ').count();
             }
-            Object::Array(arr) => {
-                decode_operands(encoding, cid_widths, arr, text, adjust_em, exact_em);
-            }
-            Object::Integer(i) => *adjust_em += -(*i as f32) / 1000.0,
-            Object::Real(r) => *adjust_em += -(*r as f32) / 1000.0,
+            Object::Array(arr) => decode_operands(encoding, cid_widths, simple_metrics, arr, show),
+            Object::Integer(i) => show.adjust_em += -(*i as f32) / 1000.0,
+            Object::Real(r) => show.adjust_em += -(*r as f32) / 1000.0,
             _ => {}
         }
     }
@@ -250,6 +262,16 @@ fn extract_stream_fragments(
         .iter()
         .filter_map(|(name, fd)| parse_cid_font_widths(doc, fd).map(|w| (name.clone(), w)))
         .collect();
+    let simple_widths_map: BTreeMap<Vec<u8>, FontMetrics> = merged_fonts
+        .iter()
+        .filter(|(name, _)| !cid_widths_map.contains_key(*name))
+        .map(|(name, fd)| {
+            (
+                name.clone(),
+                FontMetrics::from_dict(doc, fd, &String::from_utf8_lossy(name)),
+            )
+        })
+        .collect();
     let mut ctm_stack: Vec<Matrix> = Vec::new();
     let mut ctm = initial_ctm;
     let mut tm = IDENTITY;
@@ -261,34 +283,57 @@ fn extract_stream_fragments(
     let mut h_scale = 100.0f32;
     let mut encoding: Option<&lopdf::Encoding> = None;
     let mut active_widths: Option<&CidFontWidths> = None;
+    let mut active_simple_metrics: Option<&FontMetrics> = None;
 
     macro_rules! show {
         ($operands:expr) => {{
             if let Some(enc) = encoding {
-                let mut text = String::new();
-                let mut adjust_em = 0.0f32;
-                let mut exact_em: Option<f32> = None;
-                decode_operands(enc, active_widths, $operands, &mut text, &mut adjust_em, &mut exact_em);
-                if !text.is_empty() {
+                let mut decoded = DecodedShow {
+                    text: String::new(),
+                    adjust_em: 0.0,
+                    exact_em: Some(0.0),
+                    simple_chars: 0,
+                    simple_spaces: 0,
+                };
+                decode_operands(
+                    enc,
+                    active_widths,
+                    active_simple_metrics,
+                    $operands,
+                    &mut decoded,
+                );
+                let simple_exact = active_widths.is_none() && decoded.exact_em.is_some();
+                let (chars, spaces) = if simple_exact {
+                    (decoded.simple_chars as f32, decoded.simple_spaces as f32)
+                } else {
+                    (
+                        decoded.text.chars().count() as f32,
+                        decoded.text.matches(' ').count() as f32,
+                    )
+                };
+                let base_em = decoded.exact_em.unwrap_or(chars * 0.52);
+                let advance = (base_em * font_size
+                    + decoded.adjust_em * font_size
+                    + char_spacing * chars
+                    + word_spacing * spaces)
+                    * (h_scale / 100.0);
+                if !decoded.text.is_empty() {
                     let origin = multiply(tm, ctm);
-                    let scale_x =
-                        (origin[0] * origin[0] + origin[1] * origin[1]).sqrt().max(0.01);
-                    let chars = text.chars().count() as f32;
-                    let spaces = text.matches(' ').count() as f32;
-                    let base_em = exact_em.unwrap_or(chars * 0.52);
-                    let advance = (base_em * font_size + adjust_em * font_size
-                        + char_spacing * chars
-                        + word_spacing * spaces)
-                        * (h_scale / 100.0);
-                    let is_space = text.trim().is_empty();
+                    let scale_x = (origin[0] * origin[0] + origin[1] * origin[1])
+                        .sqrt()
+                        .max(0.01);
+                    let is_space = decoded.text.trim().is_empty();
                     fragments.push(TextFragment {
-                        text,
+                        text: decoded.text,
                         x: origin[4],
                         y: origin[5],
                         width: advance.abs() * scale_x,
                         font_size: font_size * scale_x,
                         is_space,
                     });
+                }
+                // A numerical-only TJ moves the text matrix even without a text fragment.
+                if advance.is_finite() {
                     tm = multiply(translate(advance, 0.0), tm);
                 }
             }
@@ -386,6 +431,7 @@ fn extract_stream_fragments(
                 if let Some(name) = ops.first().and_then(|o| o.as_name().ok()) {
                     encoding = encodings.get(name);
                     active_widths = cid_widths_map.get(name);
+                    active_simple_metrics = simple_widths_map.get(name);
                 }
                 font_size = num(ops.get(1)).abs().max(1.0);
             }

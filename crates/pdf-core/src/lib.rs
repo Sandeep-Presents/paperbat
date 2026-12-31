@@ -109,9 +109,10 @@ pub use cert_sign::{
 pub use compress::{CompressOptions, CompressPreset, CompressionReport, compress_pdf};
 pub use convert::{create_sample_pdf, docx_to_pdf, images_to_pdf};
 pub use edit_in_place::{
-    EditableImageBlock, EditableTextBlock, PageEditableContent, TextEditStyle, delete_pdf_image,
-    edit_text_block_in_place, edit_text_block_styled, find_and_replace_text, inspect_page_elements,
-    replace_pdf_image,
+    EditableImageBlock, EditableObjectKind, EditableShapeBlock, EditableTextBlock,
+    PageEditableContent, TextEditStyle, delete_pdf_image, edit_text_block_in_place,
+    edit_text_block_styled, find_and_replace_text, inspect_page_elements, replace_pdf_image,
+    reposition_pdf_image, transform_pdf_object,
 };
 pub use export_docs::{export_to_docx, export_to_html, export_to_markdown};
 pub use fonts::{SystemFontFamily, list_system_fonts};

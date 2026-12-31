@@ -7,6 +7,7 @@ description = "Pure-Rust offline PDF rendering, organization, compression, signi
 
 [dependencies]
 hayro.workspace = true
+hayro-font = "0.6.0"
 lopdf.workspace = true
 image.workspace = true
 serde.workspace = true

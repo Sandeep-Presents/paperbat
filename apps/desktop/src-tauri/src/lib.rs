@@ -1151,7 +1151,10 @@ async fn cmd_summarize_pdf(path: String, max_points: usize) -> Result<PdfSummary
 }
 
 #[tauri::command]
-async fn cmd_create_template_pdf(kind: TemplateKind, locale: Option<String>) -> Result<String, String> {
+async fn cmd_create_template_pdf(
+    kind: TemplateKind,
+    locale: Option<String>,
+) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let slug = match kind {
             TemplateKind::Invoice => "invoice",
@@ -1393,11 +1396,8 @@ async fn cmd_split_pdf_by_bookmarks(
     output_dir: String,
 ) -> Result<Vec<BookmarkSplitFileDto>, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let files = split_pdf_by_bookmarks(
-            &PathBuf::from(input),
-            max_depth,
-            &PathBuf::from(output_dir),
-        )?;
+        let files =
+            split_pdf_by_bookmarks(&PathBuf::from(input), max_depth, &PathBuf::from(output_dir))?;
         Ok::<_, pdf_core::PdfError>(
             files
                 .into_iter()
@@ -1746,6 +1746,54 @@ async fn cmd_replace_pdf_image(
 }
 
 #[tauri::command]
+async fn cmd_reposition_pdf_image(
+    input: String,
+    page: u32,
+    op_index: usize,
+    rect: NormalizedRect,
+    output: String,
+) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        pdf_core::reposition_pdf_image(
+            &PathBuf::from(input),
+            page,
+            op_index,
+            rect,
+            &PathBuf::from(output),
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn cmd_transform_pdf_object(
+    input: String,
+    page: u32,
+    kind: pdf_core::EditableObjectKind,
+    op_index: usize,
+    rect: NormalizedRect,
+    duplicate: bool,
+    output: String,
+) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        pdf_core::transform_pdf_object(
+            &PathBuf::from(input),
+            page,
+            kind,
+            op_index,
+            rect,
+            duplicate,
+            &PathBuf::from(output),
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 async fn cmd_delete_pdf_image(
     input: String,
     page: u32,
@@ -2082,6 +2130,8 @@ pub fn run() {
             cmd_find_replace_text,
             cmd_replace_pdf_image,
             cmd_delete_pdf_image,
+            cmd_reposition_pdf_image,
+            cmd_transform_pdf_object,
             cmd_docx_to_pdf,
             cmd_create_sample_pdf,
             updater::cmd_check_for_updates,

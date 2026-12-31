@@ -337,6 +337,8 @@ pub struct EditableTextBlock {
     pub angle_deg: f32,
     #[serde(default)]
     pub detected_align: String,
+    #[serde(default)]
+    pub can_transform: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -354,6 +356,41 @@ pub struct EditableImageBlock {
     pub y: f32,
     pub width: f32,
     pub height: f32,
+    #[serde(default)]
+    pub can_transform: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EditableShapeBlock {
+    pub op_index: usize,
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EditableObjectKind {
+    Image,
+    Text,
+    Shape,
+}
+
+#[cfg(test)]
+mod editable_object_wire_tests {
+    use super::*;
+
+    #[test]
+    fn object_kind_matches_native_command_wire_values() {
+        for (kind, expected) in [
+            (EditableObjectKind::Text, "text"),
+            (EditableObjectKind::Image, "image"),
+            (EditableObjectKind::Shape, "shape"),
+        ] {
+            assert_eq!(serde_json::to_value(kind).unwrap(), expected);
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -365,6 +402,8 @@ pub struct PageEditableContent {
     pub page_height_pt: f32,
     pub text_blocks: Vec<EditableTextBlock>,
     pub image_blocks: Vec<EditableImageBlock>,
+    #[serde(default)]
+    pub shape_blocks: Vec<EditableShapeBlock>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1761,6 +1800,25 @@ pub async fn replace_pdf_image(
             "xobjectName": xobject_name,
             "newImagePath": new_image_path,
             "output": output
+        }),
+    )
+    .await
+}
+
+pub async fn transform_pdf_object(
+    input: &str,
+    page: u32,
+    kind: EditableObjectKind,
+    op_index: usize,
+    rect: NormalizedRect,
+    duplicate: bool,
+    output: &str,
+) -> Result<(), String> {
+    tauri_invoke_unit(
+        "cmd_transform_pdf_object",
+        &serde_json::json!({
+            "input": input, "page": page, "kind": kind, "opIndex": op_index,
+            "rect": rect, "duplicate": duplicate, "output": output,
         }),
     )
     .await
