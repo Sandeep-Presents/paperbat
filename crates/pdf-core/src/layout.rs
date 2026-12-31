@@ -632,8 +632,11 @@ fn assemble_line(mut frags: Vec<&TextFragment>) -> String {
         return line.trim().to_string();
     }
 
-    let has_explicit_space = rtl && frags.iter().any(|f| f.is_space);
-    let mut ordered = if rtl { frags } else { non_space };
+    // Bengali font fallback can emit CID fragments per shaping cluster. Keep
+    // their real spaces rather than guessing from narrow font-space advances.
+    let preserve_spaces = rtl || crate::fonts::contains_bengali(&joined);
+    let has_explicit_space = preserve_spaces && frags.iter().any(|f| f.is_space);
+    let mut ordered = if preserve_spaces { frags } else { non_space };
     ordered.sort_by(|a, b| {
         if rtl {
             b.x.partial_cmp(&a.x).unwrap_or(std::cmp::Ordering::Equal)

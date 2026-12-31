@@ -1562,3 +1562,85 @@ fn ocr_language_validation_uses_installed_languages() {
     .unwrap();
     assert!(old.engine_languages.is_empty());
 }
+
+#[test]
+fn bengali_conjunct_text_create_edit_and_render_roundtrip() {
+    let fonts = pdf_core::list_system_fonts();
+    let preferred = [
+        "Noto Sans Bengali",
+        "Noto Serif Bengali",
+        "Nirmala UI",
+        "Vrinda",
+        "Shonar Bangla",
+    ]
+    .into_iter()
+    .find(|name| fonts.iter().any(|f| f.family == *name));
+    let Some(preferred) = preferred else {
+        // Font shaping is tested independently with an OFL font fixture in fonts::bengali.
+        // Public API uses real installed fonts; do not make platform CI install a font.
+        eprintln!("Skipping installed-font integration test: no known Bengali font");
+        return;
+    };
+    let dir = temp_dir("bengali_edit");
+    let input = dir.join("input.pdf");
+    let added = dir.join("added.pdf");
+    let edited = dir.join("edited.pdf");
+    let added_text = "ক্ষিত্র জ্ঞান শ্রদ্ধা কি কো চাঁদ ১২৩।";
+    let replacement = "বাংলা যুক্তাক্ষর র্কি ক্\u{200c}ষ ক্\u{200d}ষ";
+    create_sample_pdf(&input, 1).unwrap();
+    pdf_core::add_text_annotation_styled(
+        &input,
+        1,
+        added_text,
+        0.1,
+        0.7,
+        24.0,
+        preferred,
+        false,
+        false,
+        false,
+        false,
+        RgbColor {
+            r: 0.0,
+            g: 0.0,
+            b: 0.0,
+        },
+        &added,
+    )
+    .unwrap();
+    let text = extract_text(&added, None).unwrap();
+    assert!(text.contains(added_text), "added text: {text:?}");
+    let mut inspected = inspect_page_elements(&added, 1).unwrap();
+    let block = inspected
+        .text_blocks
+        .iter()
+        .find(|b| b.text == added_text)
+        .expect("full Bengali line should be editable");
+    assert!(
+        block.font_name.to_ascii_lowercase().contains("bengali")
+            || preferred == "Nirmala UI"
+            || preferred == "Vrinda"
+            || preferred == "Shonar Bangla",
+        "unexpected font: {}",
+        block.font_name
+    );
+    pdf_core::edit_text_block_styled(
+        &added,
+        1,
+        block.op_index,
+        replacement,
+        &pdf_core::TextEditStyle::default(),
+        &edited,
+    )
+    .unwrap();
+    let text = extract_text(&edited, None).unwrap();
+    assert!(text.contains(replacement), "edited text: {text:?}");
+    assert!(
+        !text.contains(added_text),
+        "original text remains after replacement"
+    );
+    inspected = inspect_page_elements(&edited, 1).unwrap();
+    assert!(inspected.text_blocks.iter().any(|b| b.text == replacement));
+    let rendered = render_page_png(&edited, 1, 1.5).unwrap();
+    assert!(!rendered.png_bytes.is_empty());
+}

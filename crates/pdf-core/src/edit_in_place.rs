@@ -1819,8 +1819,11 @@ fn encode_pdf_font_lines(
     font_key: &str,
     text: &str,
 ) -> Option<(Vec<Vec<u8>>, bool)> {
-    if font_key.is_empty() || crate::rtl::has_rtl_chars(text) {
-        // A single Tj through the original font cannot shape or reorder RTL text;
+    if font_key.is_empty()
+        || crate::rtl::has_rtl_chars(text)
+        || crate::fonts::contains_bengali(text)
+    {
+        // A single Tj through the original font cannot shape Indic conjuncts or reorder RTL text;
         // let callers use the Unicode shaping fallback instead.
         return None;
     }
@@ -2343,9 +2346,42 @@ pub(crate) fn append_unicode_fallback_ops(
         ],
     ));
 
+    if fallback.bengali_lines.iter().any(|&v| v) {
+        for (op, value) in [("Tc", 0.0), ("Tw", 0.0), ("Tz", 100.0), ("Ts", 0.0)] {
+            ops.push(Operation::new(op, vec![Object::Real(value)]));
+        }
+    }
     for (idx, glyphs) in fallback.lines.iter().enumerate() {
         let (lx, ly, _) = line_layouts[idx];
         let dy_line = -(idx as f32) * line_leading + script_dy;
+        if fallback.bengali_lines[idx] && !glyphs.is_empty() {
+            // Every CID represents a whole logical Bengali shaping cluster, with
+            // its true advance already in the embedded font. Emit one line-level
+            // text op so the editor and text extractors preserve spaces and can
+            // replace the entire line without leaving old component glyphs.
+            let matrix = if rotated {
+                [
+                    cos_a,
+                    sin_a,
+                    -sin_a,
+                    cos_a,
+                    params.px - sin_a * dy_line,
+                    params.py + cos_a * dy_line,
+                ]
+            } else {
+                [1.0, 0.0, 0.0, 1.0, lx, ly]
+            };
+            ops.push(Operation::new(
+                "Tm",
+                matrix.into_iter().map(Object::from).collect(),
+            ));
+            let bytes = glyphs.iter().flat_map(|sg| sg.cid.to_be_bytes()).collect();
+            ops.push(Operation::new(
+                "Tj",
+                vec![Object::String(bytes, lopdf::StringFormat::Hexadecimal)],
+            ));
+            continue;
+        }
         for sg in glyphs {
             let local_x = sg.x_offset_1000 / 1000.0 * eff_size;
             if rotated {
